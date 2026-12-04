@@ -1,0 +1,21 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.phonepanel'
+    compileSdk 33
+
+    defaultConfig {
+        applicationId 'com.phonepanel'
+        minSdk 15
+        targetSdk 19
+        versionCode 1
+        versionName '0.1-test'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
