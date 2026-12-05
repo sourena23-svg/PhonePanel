@@ -4,6 +4,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.content.SharedPreferences;
@@ -17,7 +21,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** PhonePanel UI refresh. Kept on platform widgets for Android 4.0.4 compatibility. */
+/** PhonePanel responsive UI. Uses platform widgets for Android 4.0.4 compatibility. */
 public class MainActivity extends Activity {
     private static final int BG = Color.rgb(10, 14, 22);
     private static final int PANEL = Color.rgb(23, 30, 43);
@@ -31,10 +35,14 @@ public class MainActivity extends Activity {
     private LinearLayout root, content, nav;
     private TextView statusText;
     private int currentTab = 0;
+    private boolean compactLayout;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("phonepanel", MODE_PRIVATE);
+        int widthDp = (int)(getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density);
+        int heightDp = (int)(getResources().getDisplayMetrics().heightPixels / getResources().getDisplayMetrics().density);
+        compactLayout = widthDp > heightDp || heightDp <= 400;
         buildShell();
         showTab(0);
     }
@@ -46,11 +54,14 @@ public class MainActivity extends Activity {
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(18), dp(14), dp(14), dp(10));
-        TextView brand = text("PHONEPANEL", 20, TEXT, true);
-        header.addView(brand, new LinearLayout.LayoutParams(0, dp(42), 1));
-        Button settings = smallButton("⚙");
-        header.addView(settings, new LinearLayout.LayoutParams(dp(46), dp(42)));
+        header.setPadding(dp(compactLayout ? 12 : 18), dp(compactLayout ? 3 : 14), dp(12), dp(compactLayout ? 3 : 10));
+        TextView brand = text("PHONEPANEL", compactLayout ? 16 : 20, TEXT, true);
+        header.addView(brand, new LinearLayout.LayoutParams(0, dp(compactLayout ? 34 : 42), 1));
+        IconView settings = new IconView(this, "settings", TEXT);
+        settings.setPadding(dp(9), dp(7), dp(9), dp(7));
+        settings.setBackgroundDrawable(round(PANEL_2, 11));
+        settings.setContentDescription("Settings");
+        header.addView(settings, new LinearLayout.LayoutParams(dp(compactLayout ? 40 : 46), dp(compactLayout ? 34 : 42)));
         settings.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showSettings(); }
         });
@@ -58,28 +69,30 @@ public class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(true);
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(16), dp(4), dp(16), dp(18));
+        content.setPadding(dp(compactLayout ? 10 : 16), dp(compactLayout ? 2 : 4), dp(compactLayout ? 10 : 16), dp(compactLayout ? 8 : 18));
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setPadding(dp(5), dp(7), dp(5), dp(8));
+        nav.setPadding(dp(4), dp(compactLayout ? 2 : 7), dp(4), dp(compactLayout ? 2 : 8));
         nav.setBackgroundColor(Color.rgb(16, 22, 32));
         String[] labels = {"Home", "Hardware", "Shortcuts", "Controls"};
-        final String[] icons = {"⌂", "▦", "⚡", "◉"};
+        final String[] icons = {"home", "hardware", "shortcuts", "controls"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
-            TextView icon = text(icons[i], 19, MUTED, true);
-            TextView label = text(labels[i], 10, MUTED, true);
-            item.addView(icon);
+            IconView icon = new IconView(this, icons[i], MUTED);
+            int iconSize = dp(compactLayout ? 19 : 22);
+            item.addView(icon, new LinearLayout.LayoutParams(iconSize, iconSize));
+            TextView label = text(labels[i], compactLayout ? 9 : 10, MUTED, true);
             item.addView(label);
-            nav.addView(item, new LinearLayout.LayoutParams(0, dp(54), 1));
+            nav.addView(item, new LinearLayout.LayoutParams(0, dp(compactLayout ? 40 : 54), 1));
             item.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { showTab(index); }
             });
@@ -102,36 +115,36 @@ public class MainActivity extends Activity {
         for (int i = 0; i < nav.getChildCount(); i++) {
             LinearLayout item = (LinearLayout) nav.getChildAt(i);
             int color = i == currentTab ? ACCENT : MUTED;
-            ((TextView)item.getChildAt(0)).setTextColor(color);
+            ((IconView)item.getChildAt(0)).setIconColor(color);
             ((TextView)item.getChildAt(1)).setTextColor(color);
         }
     }
 
     private void homePage() {
-        addText("SYSTEM OVERVIEW", 12, MUTED, true, 0, 8);
+        addText("SYSTEM OVERVIEW", compactLayout ? 10 : 12, MUTED, true, 0, compactLayout ? 3 : 8);
         LinearLayout hero = card();
-        TextView welcome = text("Your PC at a glance", 22, TEXT, true);
+        TextView welcome = text("Your PC at a glance", compactLayout ? 17 : 22, TEXT, true);
         hero.addView(welcome);
-        TextView desc = text("Connect to the PhonePanel Windows companion to see live system stats.", 13, MUTED, false);
-        desc.setPadding(0, dp(7), 0, dp(12));
+        TextView desc = text("Connect to the PhonePanel Windows companion to see live system stats.", compactLayout ? 11 : 13, MUTED, false);
+        desc.setPadding(0, dp(compactLayout ? 3 : 7), 0, dp(compactLayout ? 5 : 12));
         hero.addView(desc);
         LinearLayout statusRow = new LinearLayout(this);
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView dot = text("●", 13, Color.rgb(255, 183, 77), true);
-        statusRow.addView(dot);
-        statusText = text("  NOT CONNECTED", 12, Color.rgb(255, 195, 105), true);
+        IconView dot = new IconView(this, "status", Color.rgb(255, 183, 77));
+        statusRow.addView(dot, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        statusText = text("  NOT CONNECTED", 11, Color.rgb(255, 195, 105), true);
         statusRow.addView(statusText);
         hero.addView(statusRow);
         Button connect = actionButton("CONNECTION SETTINGS", ACCENT, Color.rgb(7, 20, 25));
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, dp(46));
-        cp.topMargin = dp(14);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, dp(compactLayout ? 36 : 46));
+        cp.topMargin = dp(compactLayout ? 6 : 14);
         hero.addView(connect, cp);
         connect.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showSettings(); }
         });
         content.addView(hero);
 
-        addText("LIVE METRICS", 12, MUTED, true, 0, 9);
+        addText("LIVE METRICS", 11, MUTED, true, 0, 5);
         LinearLayout row1 = new LinearLayout(this);
         row1.addView(metricCard("CPU", "--", "Usage", ACCENT), weightLp());
         row1.addView(metricCard("GPU", "--", "Usage", BLUE), weightLp());
@@ -140,89 +153,131 @@ public class MainActivity extends Activity {
         row2.addView(metricCard("MEMORY", "--", "RAM usage", Color.rgb(174, 133, 255)), weightLp());
         row2.addView(metricCard("GRAPHICS", "--", "VRAM usage", Color.rgb(255, 174, 93)), weightLp());
         content.addView(row2);
-        addText("No live data yet. Start the Windows companion and connect on the same local network.", 12, MUTED, false, 3, 10);
+        addText("No live data yet. Start the Windows companion and connect on the same local network.", 11, MUTED, false, 2, 6);
     }
 
+    /** Compact two-column hardware dashboard, matching the approved preview layout. */
     private void hardwarePage() {
-        pageHeading("Hardware", "Detailed system telemetry");
-        addInfoCard("PROCESSOR", "CPU temperature", "-- °C", "Usage and clock", "-- %  ·  -- GHz", ACCENT);
-        addInfoCard("GRAPHICS", "GPU temperature", "-- °C", "Usage and clock", "-- %  ·  -- MHz", BLUE);
-        addInfoCard("MEMORY", "System RAM", "-- / -- GB", "Graphics memory", "-- / -- GB", Color.rgb(174, 133, 255));
-        addText("Sensor availability depends on the Windows companion and hardware support.", 12, MUTED, false, 3, 8);
+        addText("HARDWARE MONITOR", compactLayout ? 11 : 12, ACCENT, true, 0, compactLayout ? 5 : 8);
+        addText("Live system sensors", compactLayout ? 17 : 24, TEXT, true, 0, compactLayout ? 1 : 3);
+        addText("Detailed system telemetry", compactLayout ? 10 : 13, MUTED, false, 0, compactLayout ? 7 : 12);
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.addView(hardwareTile("CPU TEMP", "-- °C", "Usage: --%   Clock: -- GHz", ACCENT), tileLp());
+        row1.addView(hardwareTile("GPU TEMP", "-- °C", "Usage: --%   Clock: -- MHz", BLUE), tileLp());
+        content.addView(row1);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.addView(hardwareTile("RAM", "-- GB", "Used / Total", Color.rgb(174, 133, 255)), tileLp());
+        row2.addView(hardwareTile("VRAM", "-- GB", "Used / Total", Color.rgb(255, 174, 93)), tileLp());
+        content.addView(row2);
+
+        LinearLayout extra = card();
+        extra.setOrientation(LinearLayout.HORIZONTAL);
+        extra.setPadding(dp(10), dp(8), dp(10), dp(8));
+        addMiniStat(extra, "CPU POWER", "-- W");
+        addMiniStat(extra, "GPU POWER", "-- W");
+        addMiniStat(extra, "FAN SPEED", "-- RPM");
+        addMiniStat(extra, "UPTIME", "--");
+        content.addView(extra);
+        addText("Sensor availability depends on the Windows companion and hardware support. Values are placeholders until PC connection is implemented.", 10, MUTED, false, 2, 5);
+    }
+
+    private LinearLayout hardwareTile(String title, String value, String detail, int accent) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(compactLayout ? 10 : 13), dp(compactLayout ? 8 : 12), dp(compactLayout ? 10 : 13), dp(compactLayout ? 8 : 12));
+        c.setBackgroundDrawable(round(PANEL, 13));
+        c.addView(text(title, compactLayout ? 10 : 11, accent, true));
+        TextView v = text(value, compactLayout ? 21 : 25, TEXT, true);
+        v.setPadding(0, dp(compactLayout ? 2 : 5), 0, dp(1));
+        c.addView(v);
+        c.addView(text(detail, compactLayout ? 9 : 11, MUTED, false));
+        return c;
+    }
+
+    private void addMiniStat(LinearLayout parent, String title, String value) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.addView(text(title, compactLayout ? 8 : 9, MUTED, true));
+        item.addView(text(value, compactLayout ? 11 : 13, TEXT, true));
+        parent.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    private LinearLayout.LayoutParams tileLp() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.leftMargin = dp(3);
+        p.rightMargin = dp(3);
+        p.bottomMargin = dp(compactLayout ? 6 : 9);
+        return p;
     }
 
     private void shortcutsPage() {
         pageHeading("Shortcuts", "Launch your favorite PC apps");
         LinearLayout c = card();
-        c.addView(text("Your shortcuts will appear here", 17, TEXT, true));
-        c.addView(text("Add and manage shortcuts from the Windows companion. They will be sent to your PC over your local Wi-Fi network.", 13, MUTED, false));
+        c.addView(text("Your shortcuts will appear here", compactLayout ? 14 : 17, TEXT, true));
+        c.addView(text("Add and manage shortcuts from the Windows companion. They will be sent to your PC over your local Wi-Fi network.", compactLayout ? 11 : 13, MUTED, false));
         content.addView(c);
-        addActionRow("＋", "Add shortcut", "Configure shortcuts on your PC", false);
-        addActionRow("▣", "Games", "Your game launcher shortcuts", true);
-        addActionRow("▤", "Applications", "Your desktop applications", true);
+        addActionRow("Add shortcut", "Configure shortcuts on your PC", false);
+        addActionRow("Games", "Your game launcher shortcuts", true);
+        addActionRow("Applications", "Your desktop applications", true);
     }
 
     private void controlsPage() {
         pageHeading("Controls", "Remote actions for your PC");
-        addActionRow("◖", "Volume & media", "Playback and volume controls", true);
-        addActionRow("▣", "Lock computer", "Lock your Windows session", true);
-        addActionRow("↻", "Restart computer", "Requires confirmation", true);
-        addActionRow("⏻", "Shut down computer", "Requires confirmation", true);
-        addText("Controls become available after connecting to the Windows companion.", 12, MUTED, false, 3, 8);
+        addActionRow("Volume & media", "Playback and volume controls", true);
+        addActionRow("Lock computer", "Lock your Windows session", true);
+        addActionRow("Restart computer", "Requires confirmation", true);
+        addActionRow("Shut down computer", "Requires confirmation", true);
+        addText("Controls become available after connecting to the Windows companion.", 11, MUTED, false, 2, 6);
     }
 
     private void pageHeading(String title, String subtitle) {
-        addText(title.toUpperCase(), 12, ACCENT, true, 0, 4);
-        addText(title, 25, TEXT, true, 0, 2);
-        addText(subtitle, 13, MUTED, false, 0, 14);
+        addText(title.toUpperCase(), 11, ACCENT, true, 0, 3);
+        addText(title, compactLayout ? 20 : 25, TEXT, true, 0, 1);
+        addText(subtitle, compactLayout ? 11 : 13, MUTED, false, 0, compactLayout ? 7 : 12);
     }
 
-    private void addInfoCard(String tag, String leftTitle, String leftValue, String rightTitle, String rightValue, int accent) {
-        LinearLayout c = card();
-        c.addView(text(tag, 11, accent, true));
-        LinearLayout r = new LinearLayout(this);
-        r.setPadding(0, dp(9), 0, dp(3));
-        LinearLayout a = new LinearLayout(this); a.setOrientation(LinearLayout.VERTICAL);
-        a.addView(text(leftTitle, 12, MUTED, false)); a.addView(text(leftValue, 21, TEXT, true));
-        LinearLayout b = new LinearLayout(this); b.setOrientation(LinearLayout.VERTICAL); b.setGravity(Gravity.RIGHT);
-        b.addView(text(rightTitle, 12, MUTED, false)); b.addView(text(rightValue, 17, TEXT, true));
-        r.addView(a, new LinearLayout.LayoutParams(0, -2, 1)); r.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
-        c.addView(r); content.addView(c);
-    }
-
-    private void addActionRow(String icon, String title, String subtitle, boolean disabled) {
+    private void addActionRow(String title, String subtitle, boolean disabled) {
         LinearLayout c = card();
         c.setOrientation(LinearLayout.HORIZONTAL);
         c.setGravity(Gravity.CENTER_VERTICAL);
-        TextView badge = text(icon, 22, disabled ? MUTED : ACCENT, true);
-        badge.setGravity(Gravity.CENTER);
-        badge.setBackgroundDrawable(round(PANEL_2, 14));
-        c.addView(badge, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        LinearLayout words = new LinearLayout(this); words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(12), 0, 0, 0);
-        words.addView(text(title, 15, disabled ? MUTED : TEXT, true));
-        words.addView(text(subtitle, 11, MUTED, false));
+        IconView badge = new IconView(this, actionIconFor(title), disabled ? MUTED : ACCENT);
+        badge.setPadding(dp(8), dp(8), dp(8), dp(8));
+        badge.setBackgroundDrawable(round(PANEL_2, 12));
+        c.addView(badge, new LinearLayout.LayoutParams(dp(compactLayout ? 36 : 44), dp(compactLayout ? 36 : 44)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(10), 0, 0, 0);
+        words.addView(text(title, compactLayout ? 13 : 15, disabled ? MUTED : TEXT, true));
+        words.addView(text(subtitle, compactLayout ? 10 : 11, MUTED, false));
         c.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView arrow = text("›", 25, MUTED, true); c.addView(arrow);
+        IconView arrow = new IconView(this, "chevron", MUTED);
+        c.addView(arrow, new LinearLayout.LayoutParams(dp(18), dp(24)));
         content.addView(c);
     }
 
     private LinearLayout metricCard(String title, String value, String caption, int accent) {
         LinearLayout c = card();
-        c.setLayoutParams(new LinearLayout.LayoutParams(0, dp(112), 1));
-        c.addView(text(title, 11, accent, true));
-        TextView val = text(value, 27, TEXT, true); val.setPadding(0, dp(7), 0, 0); c.addView(val);
-        c.addView(text(caption, 11, MUTED, false));
+        c.setLayoutParams(new LinearLayout.LayoutParams(0, dp(compactLayout ? 82 : 112), 1));
+        c.addView(text(title, 10, accent, true));
+        TextView val = text(value, compactLayout ? 22 : 27, TEXT, true);
+        val.setPadding(0, dp(compactLayout ? 2 : 7), 0, 0);
+        c.addView(val);
+        c.addView(text(caption, 10, MUTED, false));
         return c;
     }
 
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(15), dp(14), dp(15), dp(14));
-        c.setBackgroundDrawable(round(PANEL, 16));
+        c.setPadding(dp(compactLayout ? 10 : 15), dp(compactLayout ? 8 : 14), dp(compactLayout ? 10 : 15), dp(compactLayout ? 8 : 14));
+        c.setBackgroundDrawable(round(PANEL, 14));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.bottomMargin = dp(10);
+        p.bottomMargin = dp(compactLayout ? 6 : 10);
         c.setLayoutParams(p);
         return c;
     }
@@ -235,53 +290,187 @@ public class MainActivity extends Activity {
 
     private TextView text(String value, int size, int color, boolean bold) {
         TextView t = new TextView(this);
-        t.setText(value); t.setTextSize(size); t.setTextColor(color);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return t;
     }
 
     private Button actionButton(String title, int bg, int fg) {
-        Button b = new Button(this); b.setText(title); b.setTextSize(12); b.setTextColor(fg);
-        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD); b.setAllCaps(false); b.setBackgroundDrawable(round(bg, 12));
+        Button b = new Button(this);
+        b.setText(title);
+        b.setTextSize(compactLayout ? 10 : 12);
+        b.setTextColor(fg);
+        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        b.setAllCaps(false);
+        b.setBackgroundDrawable(round(bg, 12));
         return b;
     }
 
-    private Button smallButton(String title) {
-        Button b = new Button(this); b.setText(title); b.setTextSize(20); b.setTextColor(TEXT); b.setBackgroundDrawable(round(PANEL_2, 12));
-        return b;
+
+    private String actionIconFor(String title) {
+        if (title.equals("Add shortcut")) return "plus";
+        if (title.equals("Games")) return "gamepad";
+        if (title.equals("Applications")) return "apps";
+        if (title.equals("Volume & media")) return "volume";
+        if (title.equals("Lock computer")) return "lock";
+        if (title.equals("Restart computer")) return "restart";
+        if (title.equals("Shut down computer")) return "power";
+        return "hardware";
+    }
+
+    /** Small vector-style icons drawn locally, so no emoji font or network is required. */
+    private class IconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String kind;
+        private int iconColor;
+
+        IconView(Activity context, String iconKind, int color) {
+            super(context);
+            kind = iconKind;
+            iconColor = color;
+            setWillNotDraw(false);
+        }
+
+        void setIconColor(int color) {
+            iconColor = color;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (getWidth() <= 0 || getHeight() <= 0) return;
+            int save = canvas.save();
+            float scale = Math.min(getWidth(), getHeight()) / 24.0f;
+            canvas.translate((getWidth() - 24 * scale) / 2.0f, (getHeight() - 24 * scale) / 2.0f);
+            canvas.scale(scale, scale);
+            paint.setColor(iconColor);
+            paint.setStrokeWidth(2.0f);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+
+            if (kind.equals("status")) {
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(12, 12, 5, paint);
+            } else if (kind.equals("home")) {
+                Path path = new Path();
+                path.moveTo(3, 11); path.lineTo(12, 3); path.lineTo(21, 11);
+                canvas.drawPath(path, paint);
+                canvas.drawRect(6, 10, 18, 21, paint);
+                canvas.drawRect(10, 15, 14, 21, paint);
+            } else if (kind.equals("hardware")) {
+                canvas.drawRoundRect(new RectF(6, 6, 18, 18), 2, 2, paint);
+                for (int i = 0; i < 4; i++) {
+                    float v = 8 + i * 2.7f;
+                    canvas.drawLine(v, 3, v, 6, paint); canvas.drawLine(v, 18, v, 21, paint);
+                    canvas.drawLine(3, v, 6, v, paint); canvas.drawLine(18, v, 21, v, paint);
+                }
+                canvas.drawRect(10, 10, 14, 14, paint);
+            } else if (kind.equals("shortcuts")) {
+                Path path = new Path();
+                path.moveTo(13, 2); path.lineTo(5, 13); path.lineTo(11, 13);
+                path.lineTo(9, 22); path.lineTo(19, 9); path.lineTo(13, 9); path.close();
+                canvas.drawPath(path, paint);
+            } else if (kind.equals("controls")) {
+                canvas.drawLine(4, 6, 20, 6, paint); canvas.drawLine(4, 12, 20, 12, paint); canvas.drawLine(4, 18, 20, 18, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(9, 6, 2.4f, paint); canvas.drawCircle(15, 12, 2.4f, paint); canvas.drawCircle(11, 18, 2.4f, paint);
+            } else if (kind.equals("settings")) {
+                canvas.drawCircle(12, 12, 4, paint);
+                canvas.drawCircle(12, 12, 8, paint);
+                for (int i = 0; i < 8; i++) {
+                    canvas.save(); canvas.rotate(i * 45, 12, 12);
+                    canvas.drawLine(12, 1.5f, 12, 4, paint); canvas.drawLine(12, 20, 12, 22.5f, paint);
+                    canvas.restore();
+                }
+            } else if (kind.equals("plus")) {
+                canvas.drawLine(12, 4, 12, 20, paint); canvas.drawLine(4, 12, 20, 12, paint);
+            } else if (kind.equals("gamepad")) {
+                canvas.drawRoundRect(new RectF(3, 7, 21, 18), 5, 5, paint);
+                canvas.drawLine(7, 12, 12, 12, paint); canvas.drawLine(9.5f, 9.5f, 9.5f, 14.5f, paint);
+                paint.setStyle(Paint.Style.FILL); canvas.drawCircle(16, 11, 1.2f, paint); canvas.drawCircle(18.5f, 14, 1.2f, paint);
+            } else if (kind.equals("apps")) {
+                canvas.drawRoundRect(new RectF(3, 3, 10, 10), 1.5f, 1.5f, paint);
+                canvas.drawRoundRect(new RectF(14, 3, 21, 10), 1.5f, 1.5f, paint);
+                canvas.drawRoundRect(new RectF(3, 14, 10, 21), 1.5f, 1.5f, paint);
+                canvas.drawRoundRect(new RectF(14, 14, 21, 21), 1.5f, 1.5f, paint);
+            } else if (kind.equals("volume")) {
+                Path path = new Path(); path.moveTo(3, 9); path.lineTo(7, 9); path.lineTo(12, 5); path.lineTo(12, 19); path.lineTo(7, 15); path.lineTo(3, 15); path.close();
+                canvas.drawPath(path, paint);
+                canvas.drawArc(new RectF(10, 5, 21, 19), -55, 110, false, paint);
+                canvas.drawArc(new RectF(10, 2, 24, 22), -55, 110, false, paint);
+            } else if (kind.equals("lock")) {
+                canvas.drawRoundRect(new RectF(4, 10, 20, 21), 2, 2, paint);
+                canvas.drawArc(new RectF(7, 3, 17, 15), 180, 180, false, paint);
+                canvas.drawCircle(12, 15, 1.2f, paint);
+            } else if (kind.equals("restart")) {
+                canvas.drawArc(new RectF(4, 4, 20, 20), -55, 285, false, paint);
+                Path path = new Path(); path.moveTo(16, 3); path.lineTo(21, 4); path.lineTo(20, 9); canvas.drawPath(path, paint);
+            } else if (kind.equals("power")) {
+                canvas.drawArc(new RectF(4, 5, 20, 21), -50, 280, false, paint);
+                canvas.drawLine(12, 2, 12, 13, paint);
+            } else if (kind.equals("chevron")) {
+                canvas.drawLine(8, 4, 16, 12, paint); canvas.drawLine(16, 12, 8, 20, paint);
+            }
+            canvas.restoreToCount(save);
+        }
     }
 
     private GradientDrawable round(int color, int radius) {
-        GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d;
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
     }
 
     private LinearLayout.LayoutParams weightLp() {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(112), 1); p.rightMargin = dp(5); p.leftMargin = dp(5); return p;
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(compactLayout ? 82 : 112), 1);
+        p.rightMargin = dp(4);
+        p.leftMargin = dp(4);
+        return p;
     }
 
-    private int dp(int value) { return (int)(value * getResources().getDisplayMetrics().density + 0.5f); }
+    private int dp(int value) {
+        return (int)(value * getResources().getDisplayMetrics().density + 0.5f);
+    }
 
     private EditText input(String hint, String value, int type) {
-        EditText e = new EditText(this); e.setSingleLine(true); e.setText(value); e.setHint(hint);
-        e.setTextColor(TEXT); e.setHintTextColor(MUTED); e.setInputType(type); e.setTextSize(15);
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setText(value);
+        e.setHint(hint);
+        e.setTextColor(TEXT);
+        e.setHintTextColor(MUTED);
+        e.setInputType(type);
+        e.setTextSize(15);
         return e;
     }
 
     private void showSettings() {
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(20), dp(8), dp(20), 0); box.setBackgroundColor(PANEL);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.setBackgroundColor(PANEL);
         final EditText ip = input("192.168.1.10", prefs.getString("ip", ""), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         final EditText port = input("8765", prefs.getString("port", "8765"), InputType.TYPE_CLASS_NUMBER);
         final EditText token = input("Connection token (optional)", prefs.getString("token", ""), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        box.addView(text("PC IP ADDRESS", 11, MUTED, true)); box.addView(ip);
-        box.addView(text("PORT", 11, MUTED, true)); box.addView(port);
-        box.addView(text("ACCESS TOKEN", 11, MUTED, true)); box.addView(token);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Connection settings").setView(box)
+        box.addView(text("PC IP ADDRESS", 11, MUTED, true));
+        box.addView(ip);
+        box.addView(text("PORT", 11, MUTED, true));
+        box.addView(port);
+        box.addView(text("ACCESS TOKEN", 11, MUTED, true));
+        box.addView(token);
+        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Connection settings").setView(box)
             .setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
         dialog.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
-            @Override public void onShow(final android.content.DialogInterface d) {
+            @Override public void onShow(android.content.DialogInterface d) {
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                        prefs.edit().putString("ip", ip.getText().toString().trim()).putString("port", port.getText().toString().trim()).putString("token", token.getText().toString()).commit();
+                        prefs.edit().putString("ip", ip.getText().toString().trim())
+                            .putString("port", port.getText().toString().trim())
+                            .putString("token", token.getText().toString()).commit();
                         Toast.makeText(MainActivity.this, "Settings saved", Toast.LENGTH_SHORT).show();
                         dialog.dismiss();
                     }
