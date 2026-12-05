@@ -4,11 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
 import android.os.AsyncTask;
+import android.os.Handler;
 import android.graphics.Color;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.content.SharedPreferences;
@@ -19,6 +16,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.HorizontalScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -28,30 +26,56 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** PhonePanel responsive UI. Uses platform widgets for Android 4.0.4 compatibility. */
 public class MainActivity extends Activity {
 
     private static final int BG = Color.rgb(10, 14, 22);
     private static final int PANEL = Color.rgb(23, 30, 43);
-    private static final int PANEL_2 = Color.rgb(30, 39, 54);
+    private static final int PANEL2 = Color.rgb(30, 39, 54);
     private static final int TEXT = Color.rgb(239, 244, 250);
     private static final int MUTED = Color.rgb(145, 159, 178);
     private static final int ACCENT = Color.rgb(38, 207, 190);
     private static final int BLUE = Color.rgb(83, 153, 255);
+    private static final int PURPLE = Color.rgb(174, 133, 255);
+    private static final int ORANGE = Color.rgb(255, 174, 93);
 
     private SharedPreferences prefs;
-
     private LinearLayout root;
     private LinearLayout content;
     private LinearLayout nav;
 
-    private TextView statusText;
+    private TextView connectionLabel;
+    private TextView cpuValue;
+    private TextView ramValue;
+    private TextView gpuValue;
+    private TextView processStatus;
 
+    private LinearLayout processStrip;
+    private LinearLayout hardwareList;
+    private LinearLayout shortcutsList;
+
+    private final Handler handler = new Handler();
+    private boolean polling = false;
+    private boolean requestRunning = false;
+    private boolean compact = true;
     private int currentTab = 0;
-    private boolean compactLayout;
+
+    private final Runnable pollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!polling)
+                return;
+
+            refreshData();
+            handler.postDelayed(this, 3000);
+        }
+    };
 
     @Override
     public void onCreate(Bundle state) {
@@ -59,25 +83,30 @@ public class MainActivity extends Activity {
 
         prefs = getSharedPreferences("phonepanel", MODE_PRIVATE);
 
-        int widthDp = (int)(
-            getResources().getDisplayMetrics().widthPixels /
-            getResources().getDisplayMetrics().density
-        );
+        int w = (int) (getResources().getDisplayMetrics().widthPixels /
+                getResources().getDisplayMetrics().density);
+        int h = (int) (getResources().getDisplayMetrics().heightPixels /
+                getResources().getDisplayMetrics().density);
 
-        int heightDp = (int)(
-            getResources().getDisplayMetrics().heightPixels /
-            getResources().getDisplayMetrics().density
-        );
-
-        compactLayout =
-            widthDp > heightDp || heightDp <= 400;
+        compact = w > h || h < 430;
 
         buildShell();
         showTab(0);
+    }
 
-        if (!prefs.getString("token", "").equals("")) {
-            testSavedConnection();
-        }
+    @Override
+    protected void onResume() {
+        super.onResume();
+        polling = true;
+        handler.removeCallbacks(pollRunnable);
+        handler.post(pollRunnable);
+    }
+
+    @Override
+    protected void onPause() {
+        polling = false;
+        handler.removeCallbacks(pollRunnable);
+        super.onPause();
     }
 
     private void buildShell() {
@@ -87,1439 +116,866 @@ public class MainActivity extends Activity {
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(13), dp(4), dp(13), dp(4));
 
-        header.setPadding(
-            dp(compactLayout ? 12 : 18),
-            dp(compactLayout ? 3 : 14),
-            dp(12),
-            dp(compactLayout ? 3 : 10)
-        );
+        TextView brand = text("PHONEPANEL", 17, TEXT, true);
+        header.addView(brand, new LinearLayout.LayoutParams(0, dp(36), 1));
 
-        TextView brand = text(
-            "PHONEPANEL",
-            compactLayout ? 16 : 20,
-            TEXT,
-            true
-        );
+        connectionLabel = text("● OFFLINE", 10, ORANGE, true);
+        header.addView(connectionLabel);
 
-        header.addView(
-            brand,
-            new LinearLayout.LayoutParams(
-                0,
-                dp(compactLayout ? 34 : 42),
-                1
-            )
-        );
-
-        IconView settings = new IconView(
-            this,
-            "settings",
-            TEXT
-        );
-
-        settings.setPadding(
-            dp(9),
-            dp(7),
-            dp(9),
-            dp(7)
-        );
-
-        settings.setBackgroundDrawable(
-            round(PANEL_2, 11)
-        );
-
-        settings.setContentDescription("Settings");
-
-        header.addView(
-            settings,
-            new LinearLayout.LayoutParams(
-                dp(compactLayout ? 40 : 46),
-                dp(compactLayout ? 34 : 42)
-            )
-        );
-
-        settings.setOnClickListener(
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    showSettings();
-                }
+        Button settings = smallButton("⚙");
+        header.addView(settings);
+        settings.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSettings();
             }
-        );
+        });
 
         root.addView(header);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(true);
 
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-
-        content.setPadding(
-            dp(compactLayout ? 10 : 16),
-            dp(compactLayout ? 2 : 4),
-            dp(compactLayout ? 10 : 16),
-            dp(compactLayout ? 8 : 18)
-        );
+        content.setPadding(dp(10), dp(4), dp(10), dp(10));
 
         scroll.addView(content);
 
-        root.addView(
-            scroll,
-            new LinearLayout.LayoutParams(
-                -1,
-                0,
-                1
-            )
-        );
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                -1, 0, 1));
 
         nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setGravity(Gravity.CENTER);
+        nav.setBackgroundColor(Color.rgb(16, 22, 32));
+        nav.setPadding(dp(4), dp(3), dp(4), dp(3));
 
-        nav.setPadding(
-            dp(4),
-            dp(compactLayout ? 2 : 7),
-            dp(4),
-            dp(compactLayout ? 2 : 8)
-        );
+        String[] names = {"Home", "Hardware", "Shortcuts", "Controls"};
 
-        nav.setBackgroundColor(
-            Color.rgb(16, 22, 32)
-        );
-
-        String[] labels = {
-            "Home",
-            "Hardware",
-            "Shortcuts",
-            "Controls"
-        };
-
-        final String[] icons = {
-            "home",
-            "hardware",
-            "shortcuts",
-            "controls"
-        };
-
-        for (int i = 0; i < labels.length; i++) {
+        for (int i = 0; i < names.length; i++) {
             final int index = i;
+            Button b = smallButton(names[i]);
+            nav.addView(b, new LinearLayout.LayoutParams(0, dp(39), 1));
 
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.CENTER);
-
-            IconView icon = new IconView(
-                this,
-                icons[i],
-                MUTED
-            );
-
-            int iconSize = dp(
-                compactLayout ? 19 : 22
-            );
-
-            item.addView(
-                icon,
-                new LinearLayout.LayoutParams(
-                    iconSize,
-                    iconSize
-                )
-            );
-
-            TextView label = text(
-                labels[i],
-                compactLayout ? 9 : 10,
-                MUTED,
-                true
-            );
-
-            item.addView(label);
-
-            nav.addView(
-                item,
-                new LinearLayout.LayoutParams(
-                    0,
-                    dp(compactLayout ? 40 : 54),
-                    1
-                )
-            );
-
-            item.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        showTab(index);
-                    }
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showTab(index);
                 }
-            );
+            });
         }
 
         root.addView(nav);
-
         setContentView(root);
     }
 
     private void showTab(int tab) {
         currentTab = tab;
-
         content.removeAllViews();
 
-        if (tab == 0) {
+        if (tab == 0)
             homePage();
-        } else if (tab == 1) {
+        else if (tab == 1)
             hardwarePage();
-        } else if (tab == 2) {
+        else if (tab == 2)
             shortcutsPage();
-        } else {
+        else
             controlsPage();
-        }
 
-        refreshNav();
+        if (tab == 0)
+            refreshData();
+        else if (tab == 1)
+            loadHardware();
+        else if (tab == 2)
+            loadShortcuts();
     }
 
-    private void refreshNav() {
-        for (int i = 0; i < nav.getChildCount(); i++) {
-            LinearLayout item =
-                (LinearLayout) nav.getChildAt(i);
-
-            int color =
-                i == currentTab ? ACCENT : MUTED;
-
-            ((IconView) item.getChildAt(0))
-                .setIconColor(color);
-
-            ((TextView) item.getChildAt(1))
-                .setTextColor(color);
-        }
-    }
+    // ---------------------------------------------------------
+    // HOME / PROCESS TASKBAR
+    // ---------------------------------------------------------
 
     private void homePage() {
-        addText(
-            "SYSTEM OVERVIEW",
-            compactLayout ? 10 : 12,
-            MUTED,
-            true,
-            0,
-            compactLayout ? 3 : 8
-        );
+        heading("SYSTEM OVERVIEW", "Your PC at a glance");
 
-        LinearLayout hero = card();
+        LinearLayout connectionCard = card();
+        connectionCard.addView(text(
+                "Windows companion connection",
+                13, TEXT, true));
 
-        TextView welcome = text(
-            "Your PC at a glance",
-            compactLayout ? 17 : 22,
-            TEXT,
-            true
-        );
+        connectionCard.addView(text(
+                "Phone and PC must be connected to the same local network.",
+                10, MUTED, false));
 
-        hero.addView(welcome);
-
-        TextView desc = text(
-            "Connect to the PhonePanel Windows companion to see live system stats.",
-            compactLayout ? 11 : 13,
-            MUTED,
-            false
-        );
-
-        desc.setPadding(
-            0,
-            dp(compactLayout ? 3 : 7),
-            0,
-            dp(compactLayout ? 5 : 12)
-        );
-
-        hero.addView(desc);
-
-        LinearLayout statusRow = new LinearLayout(this);
-        statusRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        IconView dot = new IconView(
-            this,
-            "status",
-            Color.rgb(255, 183, 77)
-        );
-
-        statusRow.addView(
-            dot,
-            new LinearLayout.LayoutParams(
-                dp(10),
-                dp(10)
-            )
-        );
-
-        statusText = text(
-            "  NOT CONNECTED",
-            11,
-            Color.rgb(255, 195, 105),
-            true
-        );
-
-        statusRow.addView(statusText);
-        hero.addView(statusRow);
-
-        Button connect = actionButton(
-            "CONNECTION SETTINGS",
-            ACCENT,
-            Color.rgb(7, 20, 25)
-        );
-
-        LinearLayout.LayoutParams cp =
-            new LinearLayout.LayoutParams(
-                -1,
-                dp(compactLayout ? 36 : 46)
-            );
-
-        cp.topMargin = dp(
-            compactLayout ? 6 : 14
-        );
-
-        hero.addView(connect, cp);
-
-        connect.setOnClickListener(
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    showSettings();
-                }
+        Button connect = actionButton("CONNECTION SETTINGS", ACCENT);
+        connectionCard.addView(connect);
+        connect.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSettings();
             }
-        );
+        });
+        content.addView(connectionCard);
 
-        content.addView(hero);
+        LinearLayout metrics = new LinearLayout(this);
+        metrics.setOrientation(LinearLayout.HORIZONTAL);
 
-        addText(
-            "LIVE METRICS",
-            11,
-            MUTED,
-            true,
-            0,
-            5
-        );
+        cpuValue = text("--", 24, ACCENT, true);
+        ramValue = text("--", 24, PURPLE, true);
+        gpuValue = text("--", 24, BLUE, true);
 
-        LinearLayout row1 = new LinearLayout(this);
+        metrics.addView(metric("CPU", cpuValue, "Usage"), metricLp());
+        metrics.addView(metric("RAM", ramValue, "Memory"), metricLp());
+        metrics.addView(metric("GPU", gpuValue, "Usage"), metricLp());
 
-        row1.addView(
-            metricCard("CPU", "--", "Usage", ACCENT),
-            weightLp()
-        );
+        content.addView(metrics);
 
-        row1.addView(
-            metricCard("GPU", "--", "Usage", BLUE),
-            weightLp()
-        );
+        heading("RUNNING APPS", "Per-process CPU and RAM consumption");
 
-        content.addView(row1);
+        LinearLayout processCard = card();
 
-        LinearLayout row2 = new LinearLayout(this);
+        processStatus = text("Waiting for process data...", 10, MUTED, false);
+        processCard.addView(processStatus);
 
-        row2.addView(
-            metricCard(
-                "MEMORY",
-                "--",
-                "RAM usage",
-                Color.rgb(174, 133, 255)
-            ),
-            weightLp()
-        );
+        HorizontalScrollView horizontal = new HorizontalScrollView(this);
+        horizontal.setHorizontalScrollBarEnabled(true);
 
-        row2.addView(
-            metricCard(
-                "GRAPHICS",
-                "--",
-                "VRAM usage",
-                Color.rgb(255, 174, 93)
-            ),
-            weightLp()
-        );
+        processStrip = new LinearLayout(this);
+        processStrip.setOrientation(LinearLayout.HORIZONTAL);
+        processStrip.setPadding(0, dp(5), 0, dp(2));
 
-        content.addView(row2);
+        horizontal.addView(processStrip);
+        processCard.addView(horizontal);
 
-        addText(
-            "No live data yet. Start the Windows companion and connect on the same local network.",
-            11,
-            MUTED,
-            false,
-            2,
-            6
-        );
+        content.addView(processCard);
+
+        heading("CONNECTION", "Automatic reconnection is enabled");
+        addInfoCard("Local connection", "Uses your saved PC address and session token.");
     }
 
-    private void hardwarePage() {
-        addText(
-            "HARDWARE MONITOR",
-            compactLayout ? 11 : 12,
-            ACCENT,
-            true,
-            0,
-            compactLayout ? 5 : 8
-        );
-
-        addText(
-            "Live system sensors",
-            compactLayout ? 17 : 24,
-            TEXT,
-            true,
-            0,
-            compactLayout ? 1 : 3
-        );
-
-        addText(
-            "Detailed system telemetry",
-            compactLayout ? 10 : 13,
-            MUTED,
-            false,
-            0,
-            compactLayout ? 7 : 12
-        );
-
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-
-        row1.addView(
-            hardwareTile(
-                "CPU TEMP",
-                "-- °C",
-                "Usage: --%   Clock: -- GHz",
-                ACCENT
-            ),
-            tileLp()
-        );
-
-        row1.addView(
-            hardwareTile(
-                "GPU TEMP",
-                "-- °C",
-                "Usage: --%   Clock: -- MHz",
-                BLUE
-            ),
-            tileLp()
-        );
-
-        content.addView(row1);
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-
-        row2.addView(
-            hardwareTile(
-                "RAM",
-                "-- GB",
-                "Used / Total",
-                Color.rgb(174, 133, 255)
-            ),
-            tileLp()
-        );
-
-        row2.addView(
-            hardwareTile(
-                "VRAM",
-                "-- GB",
-                "Used / Total",
-                Color.rgb(255, 174, 93)
-            ),
-            tileLp()
-        );
-
-        content.addView(row2);
-
-        LinearLayout extra = card();
-        extra.setOrientation(LinearLayout.HORIZONTAL);
-
-        extra.setPadding(
-            dp(10),
-            dp(8),
-            dp(10),
-            dp(8)
-        );
-
-        addMiniStat(extra, "CPU POWER", "-- W");
-        addMiniStat(extra, "GPU POWER", "-- W");
-        addMiniStat(extra, "FAN SPEED", "-- RPM");
-        addMiniStat(extra, "UPTIME", "--");
-
-        content.addView(extra);
-
-        addText(
-            "Sensor availability depends on the Windows companion and hardware support. Values are placeholders until telemetry is connected.",
-            10,
-            MUTED,
-            false,
-            2,
-            5
-        );
-    }
-
-    private LinearLayout hardwareTile(
-        String title,
-        String value,
-        String detail,
-        int accent
-    ) {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-
-        c.setPadding(
-            dp(compactLayout ? 10 : 13),
-            dp(compactLayout ? 8 : 12),
-            dp(compactLayout ? 10 : 13),
-            dp(compactLayout ? 8 : 12)
-        );
-
-        c.setBackgroundDrawable(round(PANEL, 13));
-
-        c.addView(
-            text(
-                title,
-                compactLayout ? 10 : 11,
-                accent,
-                true
-            )
-        );
-
-        TextView v = text(
-            value,
-            compactLayout ? 21 : 25,
-            TEXT,
-            true
-        );
-
-        v.setPadding(
-            0,
-            dp(compactLayout ? 2 : 5),
-            0,
-            dp(1)
-        );
-
-        c.addView(v);
-
-        c.addView(
-            text(
-                detail,
-                compactLayout ? 9 : 11,
-                MUTED,
-                false
-            )
-        );
-
-        return c;
-    }
-
-    private void addMiniStat(
-        LinearLayout parent,
-        String title,
-        String value
-    ) {
+    private LinearLayout processCard(String name, double cpu, double ram) {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
-        item.setGravity(Gravity.CENTER);
+        item.setPadding(dp(10), dp(8), dp(10), dp(8));
+        item.setBackgroundDrawable(round(PANEL2, 10));
 
-        item.addView(
-            text(
-                title,
-                compactLayout ? 8 : 9,
-                MUTED,
-                true
-            )
-        );
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(dp(145), dp(91));
+        lp.rightMargin = dp(7);
+        item.setLayoutParams(lp);
 
-        item.addView(
-            text(
-                value,
-                compactLayout ? 11 : 13,
-                TEXT,
-                true
-            )
-        );
+        String shortName = name;
+        if (shortName.length() > 17)
+            shortName = shortName.substring(0, 16) + "…";
 
-        parent.addView(
-            item,
-            new LinearLayout.LayoutParams(
-                0,
-                -2,
-                1
-            )
-        );
+        item.addView(text(shortName, 11, TEXT, true));
+        item.addView(text("CPU  " + format(cpu) + "%", 10, ACCENT, true));
+        item.addView(text("RAM  " + format(ram) + " MB", 10, PURPLE, true));
+
+        return item;
     }
 
-    private LinearLayout.LayoutParams tileLp() {
-        LinearLayout.LayoutParams p =
-            new LinearLayout.LayoutParams(
-                0,
-                -2,
-                1
-            );
+    private void updateProcesses(JSONArray processes) {
+        if (processStrip == null)
+            return;
 
-        p.leftMargin = dp(3);
-        p.rightMargin = dp(3);
-        p.bottomMargin = dp(
-            compactLayout ? 6 : 9
-        );
+        processStrip.removeAllViews();
 
-        return p;
+        if (processes == null || processes.length() == 0) {
+            processStatus.setText("No process information received.");
+            return;
+        }
+
+        ArrayList<JSONObject> items = new ArrayList<JSONObject>();
+
+        for (int i = 0; i < processes.length(); i++) {
+            JSONObject p = processes.optJSONObject(i);
+            if (p != null)
+                items.add(p);
+        }
+
+        Collections.sort(items, new Comparator<JSONObject>() {
+            @Override
+            public int compare(JSONObject a, JSONObject b) {
+                return Double.compare(
+                        b.optDouble("cpuPercent", 0),
+                        a.optDouble("cpuPercent", 0));
+            }
+        });
+
+        int count = Math.min(items.size(), 12);
+
+        for (int i = 0; i < count; i++) {
+            JSONObject p = items.get(i);
+
+            String name = p.optString("name", "Process");
+            double cpu = p.optDouble("cpuPercent", 0);
+            double ram = p.optDouble("ramMb", 0);
+
+            processStrip.addView(processCard(name, cpu, ram));
+        }
+
+        processStatus.setText(
+                "Showing " + count + " processes · sorted by CPU usage");
     }
+
+    // ---------------------------------------------------------
+    // HARDWARE
+    // ---------------------------------------------------------
+
+    private void hardwarePage() {
+        heading("HARDWARE MONITOR", "Live sensors from Windows");
+
+        hardwareList = new LinearLayout(this);
+        hardwareList.setOrientation(LinearLayout.VERTICAL);
+        content.addView(hardwareList);
+
+        addInfoCard("Loading hardware", "Waiting for the Windows sensor response...");
+    }
+
+    private void loadHardware() {
+        if (hardwareList == null)
+            return;
+
+        apiGet("/api/status", new ApiCallback() {
+            @Override
+            public void success(JSONObject result) {
+                if (currentTab != 1 || hardwareList == null)
+                    return;
+
+                hardwareList.removeAllViews();
+
+                JSONObject memory = result.optJSONObject("memory");
+
+                if (memory != null) {
+                    addInfoCard(
+                            "SYSTEM RAM",
+                            format(memory.optDouble("usedMb", 0)) +
+                                    " MB used / " +
+                                    format(memory.optDouble("totalMb", 0)) +
+                                    " MB total · " +
+                                    format(memory.optDouble("usagePercent", 0)) +
+                                    "%");
+                }
+
+                JSONArray sensors = result.optJSONArray("sensors");
+
+                if (sensors == null || sensors.length() == 0) {
+                    addInfoCard(
+                            "Sensors",
+                            "No sensor values are currently exposed by the PC hardware or drivers.");
+                    return;
+                }
+
+                for (int i = 0; i < sensors.length(); i++) {
+                    JSONObject s = sensors.optJSONObject(i);
+                    if (s == null)
+                        continue;
+
+                    String title = s.optString("hardware", "Hardware") +
+                            " · " + s.optString("name", "Sensor");
+
+                    String value = format(s.optDouble("value", 0)) +
+                            " " + s.optString("type", "");
+
+                    addInfoCard(title, value);
+                }
+            }
+
+            @Override
+            public void failure(String message) {
+                if (currentTab == 1)
+                    addInfoCard("Hardware unavailable", message);
+            }
+        });
+    }
+
+    // ---------------------------------------------------------
+    // SHORTCUTS
+    // ---------------------------------------------------------
 
     private void shortcutsPage() {
-        pageHeading(
-            "Shortcuts",
-            "Launch your favorite PC apps"
-        );
+        heading("SHORTCUTS", "Launch PC applications remotely");
 
-        LinearLayout c = card();
+        shortcutsList = new LinearLayout(this);
+        shortcutsList.setOrientation(LinearLayout.VERTICAL);
+        content.addView(shortcutsList);
 
-        c.addView(
-            text(
-                "Your shortcuts will appear here",
-                compactLayout ? 14 : 17,
-                TEXT,
-                true
-            )
-        );
+        Button reload = actionButton("REFRESH SHORTCUTS", BLUE);
+        content.addView(reload);
+        reload.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                loadShortcuts();
+            }
+        });
 
-        c.addView(
-            text(
-                "Add and manage shortcuts from the Windows companion. They will be sent to your PC over your local Wi-Fi network.",
-                compactLayout ? 11 : 13,
-                MUTED,
-                false
-            )
-        );
-
-        content.addView(c);
-
-        addActionRow(
-            "Add shortcut",
-            "Configure shortcuts on your PC",
-            false
-        );
-
-        addActionRow(
-            "Games",
-            "Your game launcher shortcuts",
-            true
-        );
-
-        addActionRow(
-            "Applications",
-            "Your desktop applications",
-            true
-        );
+        loadShortcuts();
     }
+
+    private void loadShortcuts() {
+        if (shortcutsList == null)
+            return;
+
+        apiGet("/api/shortcuts", new ApiCallback() {
+            @Override
+            public void success(JSONObject result) {
+                if (currentTab != 2 || shortcutsList == null)
+                    return;
+
+                shortcutsList.removeAllViews();
+
+                JSONArray array = result.optJSONArray("result");
+
+                // The Windows API returns a JSON array at the root.
+                // If wrapped by a JSON object, also accept "items".
+                if (array == null)
+                    array = result.optJSONArray("items");
+
+                if (array == null) {
+                    addInfoCard("Shortcuts", "No shortcut list was returned.");
+                    return;
+                }
+
+                for (int i = 0; i < array.length(); i++) {
+                    final JSONObject shortcut = array.optJSONObject(i);
+                    if (shortcut == null)
+                        continue;
+
+                    final String id = shortcut.optString("id", "");
+                    String name = shortcut.optString("name", "Application");
+
+                    Button launch = actionButton("OPEN  " + name, PANEL2);
+                    shortcutsList.addView(launch);
+
+                    launch.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            try {
+                                JSONObject body = new JSONObject();
+                                body.put("id", id);
+
+                                apiPost("/api/launch", body, new ApiCallback() {
+                                    @Override
+                                    public void success(JSONObject response) {
+                                        Toast.makeText(
+                                                MainActivity.this,
+                                                "Launch command sent",
+                                                Toast.LENGTH_SHORT).show();
+                                    }
+
+                                    @Override
+                                    public void failure(String message) {
+                                        toast(message);
+                                    }
+                                });
+                            } catch (Exception ex) {
+                                toast(ex.getMessage());
+                            }
+                        }
+                    });
+                }
+
+                if (array.length() == 0)
+                    addInfoCard("No shortcuts", "No Windows shortcuts were found.");
+            }
+
+            @Override
+            public void failure(String message) {
+                if (currentTab == 2)
+                    addInfoCard("Cannot load shortcuts", message);
+            }
+        });
+    }
+
+    // ---------------------------------------------------------
+    // CONTROLS
+    // ---------------------------------------------------------
 
     private void controlsPage() {
-        pageHeading(
-            "Controls",
-            "Remote actions for your PC"
-        );
+        heading("CONTROLS", "Remote controls for your PC");
 
-        addActionRow(
-            "Volume & media",
-            "Playback and volume controls",
-            true
-        );
+        addInfoCard("Volume", "Change the PC volume.");
+        addButtonAction("VOLUME UP", "/api/volume", "up");
+        addButtonAction("VOLUME DOWN", "/api/volume", "down");
+        addButtonAction("MUTE / UNMUTE", "/api/volume", "mute");
 
-        addActionRow(
-            "Lock computer",
-            "Lock your Windows session",
-            true
-        );
+        heading("MEDIA", "Media player controls");
+        addButtonAction("PLAY / PAUSE", "/api/media", "playpause");
+        addButtonAction("NEXT TRACK", "/api/media", "next");
+        addButtonAction("PREVIOUS TRACK", "/api/media", "previous");
 
-        addActionRow(
-            "Restart computer",
-            "Requires confirmation",
-            true
-        );
+        heading("POWER", "Power actions require confirmation");
+        Button lock = actionButton("LOCK WINDOWS", PANEL2);
+        content.addView(lock);
+        lock.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                apiPost("/api/lock", new JSONObject(), basicCallback());
+            }
+        });
 
-        addActionRow(
-            "Shut down computer",
-            "Requires confirmation",
-            true
-        );
+        addPowerButton("RESTART PC", "restart");
+        addPowerButton("SHUT DOWN PC", "shutdown");
 
-        addText(
-            "Controls become available after connecting to the Windows companion.",
-            11,
-            MUTED,
-            false,
-            2,
-            6
-        );
+        addInfoCard(
+                "Power safety",
+                "Shutdown and restart are also disabled in Windows unless AllowPowerCommands is enabled in the Windows settings.");
     }
 
-    private void pageHeading(
-        String title,
-        String subtitle
-    ) {
-        addText(
-            title.toUpperCase(),
-            11,
-            ACCENT,
-            true,
-            0,
-            3
-        );
+    private void addButtonAction(String title, String endpoint, String action) {
+        Button b = actionButton(title, PANEL2);
+        content.addView(b);
 
-        addText(
-            title,
-            compactLayout ? 20 : 25,
-            TEXT,
-            true,
-            0,
-            1
-        );
-
-        addText(
-            subtitle,
-            compactLayout ? 11 : 13,
-            MUTED,
-            false,
-            0,
-            compactLayout ? 7 : 12
-        );
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("action", action);
+                    apiPost(endpoint, body, basicCallback());
+                } catch (Exception ex) {
+                    toast(ex.getMessage());
+                }
+            }
+        });
     }
 
-    private void addActionRow(
-        String title,
-        String subtitle,
-        boolean disabled
-    ) {
-        LinearLayout c = card();
+    private void addPowerButton(String title, final String action) {
+        Button b = actionButton(title, ORANGE);
+        content.addView(b);
 
-        c.setOrientation(LinearLayout.HORIZONTAL);
-        c.setGravity(Gravity.CENTER_VERTICAL);
-
-        IconView badge = new IconView(
-            this,
-            actionIconFor(title),
-            disabled ? MUTED : ACCENT
-        );
-
-        badge.setPadding(
-            dp(8),
-            dp(8),
-            dp(8),
-            dp(8)
-        );
-
-        badge.setBackgroundDrawable(
-            round(PANEL_2, 12)
-        );
-
-        c.addView(
-            badge,
-            new LinearLayout.LayoutParams(
-                dp(compactLayout ? 36 : 44),
-                dp(compactLayout ? 36 : 44)
-            )
-        );
-
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(10), 0, 0, 0);
-
-        words.addView(
-            text(
-                title,
-                compactLayout ? 13 : 15,
-                disabled ? MUTED : TEXT,
-                true
-            )
-        );
-
-        words.addView(
-            text(
-                subtitle,
-                compactLayout ? 10 : 11,
-                MUTED,
-                false
-            )
-        );
-
-        c.addView(
-            words,
-            new LinearLayout.LayoutParams(
-                0,
-                -2,
-                1
-            )
-        );
-
-        IconView arrow = new IconView(
-            this,
-            "chevron",
-            MUTED
-        );
-
-        c.addView(
-            arrow,
-            new LinearLayout.LayoutParams(
-                dp(18),
-                dp(24)
-            )
-        );
-
-        content.addView(c);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Confirm " + action)
+                        .setMessage("Are you sure you want to " + action +
+                                " the Windows PC?")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Confirm", (dialog, which) -> {
+                            try {
+                                JSONObject body = new JSONObject();
+                                body.put("action", action);
+                                body.put("confirmed", true);
+                                apiPost("/api/power", body, basicCallback());
+                            } catch (Exception ex) {
+                                toast(ex.getMessage());
+                            }
+                        })
+                        .show();
+            }
+        });
     }
 
-    private LinearLayout metricCard(
-        String title,
-        String value,
-        String caption,
-        int accent
-    ) {
-        LinearLayout c = card();
-
-        c.setLayoutParams(
-            new LinearLayout.LayoutParams(
-                0,
-                dp(compactLayout ? 82 : 112),
-                1
-            )
-        );
-
-        c.addView(
-            text(title, 10, accent, true)
-        );
-
-        TextView val = text(
-            value,
-            compactLayout ? 22 : 27,
-            TEXT,
-            true
-        );
-
-        val.setPadding(
-            0,
-            dp(compactLayout ? 2 : 7),
-            0,
-            0
-        );
-
-        c.addView(val);
-
-        c.addView(
-            text(caption, 10, MUTED, false)
-        );
-
-        return c;
-    }
-
-    private LinearLayout card() {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-
-        c.setPadding(
-            dp(compactLayout ? 10 : 15),
-            dp(compactLayout ? 8 : 14),
-            dp(compactLayout ? 10 : 15),
-            dp(compactLayout ? 8 : 14)
-        );
-
-        c.setBackgroundDrawable(
-            round(PANEL, 14)
-        );
-
-        LinearLayout.LayoutParams p =
-            new LinearLayout.LayoutParams(
-                -1,
-                -2
-            );
-
-        p.bottomMargin = dp(
-            compactLayout ? 6 : 10
-        );
-
-        c.setLayoutParams(p);
-
-        return c;
-    }
-
-    private void addText(
-        String value,
-        int size,
-        int color,
-        boolean bold,
-        int top,
-        int bottom
-    ) {
-        TextView t = text(
-            value,
-            size,
-            color,
-            bold
-        );
-
-        t.setPadding(
-            dp(2),
-            dp(top),
-            dp(2),
-            dp(bottom)
-        );
-
-        content.addView(t);
-    }
-
-    private TextView text(
-        String value,
-        int size,
-        int color,
-        boolean bold
-    ) {
-        TextView t = new TextView(this);
-
-        t.setText(value);
-        t.setTextSize(size);
-        t.setTextColor(color);
-
-        if (bold) {
-            t.setTypeface(
-                Typeface.DEFAULT,
-                Typeface.BOLD
-            );
-        }
-
-        return t;
-    }
-
-    private Button actionButton(
-        String title,
-        int bg,
-        int fg
-    ) {
-        Button b = new Button(this);
-
-        b.setText(title);
-        b.setTextSize(compactLayout ? 10 : 12);
-        b.setTextColor(fg);
-
-        b.setTypeface(
-            Typeface.DEFAULT,
-            Typeface.BOLD
-        );
-
-        b.setAllCaps(false);
-        b.setBackgroundDrawable(
-            round(bg, 12)
-        );
-
-        return b;
-    }
-
-    private String actionIconFor(String title) {
-        if (title.equals("Add shortcut")) return "plus";
-        if (title.equals("Games")) return "gamepad";
-        if (title.equals("Applications")) return "apps";
-        if (title.equals("Volume & media")) return "volume";
-        if (title.equals("Lock computer")) return "lock";
-        if (title.equals("Restart computer")) return "restart";
-        if (title.equals("Shut down computer")) return "power";
-
-        return "hardware";
-    }
-
-    /** Small vector-style icons drawn locally. */
-    private class IconView extends View {
-        private final Paint paint =
-            new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        private final String kind;
-
-        private int iconColor;
-
-        IconView(
-            Activity context,
-            String iconKind,
-            int color
-        ) {
-            super(context);
-
-            kind = iconKind;
-            iconColor = color;
-
-            setWillNotDraw(false);
-        }
-
-        void setIconColor(int color) {
-            iconColor = color;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-
-            if (getWidth() <= 0 ||
-                getHeight() <= 0) {
-                return;
+    private ApiCallback basicCallback() {
+        return new ApiCallback() {
+            @Override
+            public void success(JSONObject result) {
+                toast(result.optBoolean("success", true)
+                        ? "Command sent"
+                        : "Command was not accepted");
             }
 
-            int save = canvas.save();
+            @Override
+            public void failure(String message) {
+                toast(message);
+            }
+        };
+    }
 
-            float scale =
-                Math.min(getWidth(), getHeight()) / 24.0f;
+    // ---------------------------------------------------------
+    // AUTOMATIC CONNECTION AND LIVE DATA
+    // ---------------------------------------------------------
 
-            canvas.translate(
-                (getWidth() - 24 * scale) / 2.0f,
-                (getHeight() - 24 * scale) / 2.0f
-            );
+    private void refreshData() {
+        if (requestRunning)
+            return;
 
-            canvas.scale(scale, scale);
+        String host = prefs.getString("ip", "");
+        String port = prefs.getString("port", "8765");
+        String token = prefs.getString("token", "");
 
-            paint.setColor(iconColor);
-            paint.setStrokeWidth(2.0f);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
+        if (host.length() == 0 || token.length() == 0) {
+            setConnection(false);
+            return;
+        }
 
-            if (kind.equals("status")) {
-                paint.setStyle(Paint.Style.FILL);
-                canvas.drawCircle(12, 12, 5, paint);
+        requestRunning = true;
 
-            } else if (kind.equals("home")) {
-                Path path = new Path();
+        new AsyncTask<Void, Void, JSONObject>() {
+            private boolean connected = false;
 
-                path.moveTo(3, 11);
-                path.lineTo(12, 3);
-                path.lineTo(21, 11);
+            @Override
+            protected JSONObject doInBackground(Void... params) {
+                try {
+                    JSONObject status = requestJson(
+                            "GET",
+                            "/api/status",
+                            null);
 
-                canvas.drawPath(path, paint);
-                canvas.drawRect(6, 10, 18, 21, paint);
-                canvas.drawRect(10, 15, 14, 21, paint);
+                    connected = status != null;
+                    if (!connected)
+                        return null;
 
-            } else if (kind.equals("hardware")) {
-                canvas.drawRoundRect(
-                    new RectF(6, 6, 18, 18),
-                    2,
-                    2,
-                    paint
-                );
+                    JSONObject processes = requestJson(
+                            "GET",
+                            "/api/processes",
+                            null);
 
-                for (int i = 0; i < 4; i++) {
-                    float v = 8 + i * 2.7f;
+                    if (processes != null) {
+                        JSONArray list = processes.optJSONArray("processes");
+                        if (list != null)
+                            status.put("_processes", list);
+                    }
 
-                    canvas.drawLine(v, 3, v, 6, paint);
-                    canvas.drawLine(v, 18, v, 21, paint);
-                    canvas.drawLine(3, v, 6, v, paint);
-                    canvas.drawLine(18, v, 21, v, paint);
+                    return status;
+                } catch (Exception ex) {
+                    return null;
                 }
-
-                canvas.drawRect(10, 10, 14, 14, paint);
-
-            } else if (kind.equals("shortcuts")) {
-                Path path = new Path();
-
-                path.moveTo(13, 2);
-                path.lineTo(5, 13);
-                path.lineTo(11, 13);
-                path.lineTo(9, 22);
-                path.lineTo(19, 9);
-                path.lineTo(13, 9);
-                path.close();
-
-                canvas.drawPath(path, paint);
-
-            } else if (kind.equals("controls")) {
-                canvas.drawLine(4, 6, 20, 6, paint);
-                canvas.drawLine(4, 12, 20, 12, paint);
-                canvas.drawLine(4, 18, 20, 18, paint);
-
-                paint.setStyle(Paint.Style.FILL);
-
-                canvas.drawCircle(9, 6, 2.4f, paint);
-                canvas.drawCircle(15, 12, 2.4f, paint);
-                canvas.drawCircle(11, 18, 2.4f, paint);
-
-            } else if (kind.equals("settings")) {
-                canvas.drawCircle(12, 12, 4, paint);
-                canvas.drawCircle(12, 12, 8, paint);
-
-                for (int i = 0; i < 8; i++) {
-                    canvas.save();
-                    canvas.rotate(i * 45, 12, 12);
-
-                    canvas.drawLine(12, 1.5f, 12, 4, paint);
-                    canvas.drawLine(12, 20, 12, 22.5f, paint);
-
-                    canvas.restore();
-                }
-
-            } else if (kind.equals("plus")) {
-                canvas.drawLine(12, 4, 12, 20, paint);
-                canvas.drawLine(4, 12, 20, 12, paint);
-
-            } else if (kind.equals("gamepad")) {
-                canvas.drawRoundRect(
-                    new RectF(3, 7, 21, 18),
-                    5,
-                    5,
-                    paint
-                );
-
-                canvas.drawLine(7, 12, 12, 12, paint);
-                canvas.drawLine(9.5f, 9.5f, 9.5f, 14.5f, paint);
-
-                paint.setStyle(Paint.Style.FILL);
-
-                canvas.drawCircle(16, 11, 1.2f, paint);
-                canvas.drawCircle(18.5f, 14, 1.2f, paint);
-
-            } else if (kind.equals("apps")) {
-                canvas.drawRoundRect(
-                    new RectF(3, 3, 10, 10),
-                    1.5f,
-                    1.5f,
-                    paint
-                );
-
-                canvas.drawRoundRect(
-                    new RectF(14, 3, 21, 10),
-                    1.5f,
-                    1.5f,
-                    paint
-                );
-
-                canvas.drawRoundRect(
-                    new RectF(3, 14, 10, 21),
-                    1.5f,
-                    1.5f,
-                    paint
-                );
-
-                canvas.drawRoundRect(
-                    new RectF(14, 14, 21, 21),
-                    1.5f,
-                    1.5f,
-                    paint
-                );
-
-            } else if (kind.equals("volume")) {
-                Path path = new Path();
-
-                path.moveTo(3, 9);
-                path.lineTo(7, 9);
-                path.lineTo(12, 5);
-                path.lineTo(12, 19);
-                path.lineTo(7, 15);
-                path.lineTo(3, 15);
-                path.close();
-
-                canvas.drawPath(path, paint);
-
-                canvas.drawArc(
-                    new RectF(10, 5, 21, 19),
-                    -55,
-                    110,
-                    false,
-                    paint
-                );
-
-                canvas.drawArc(
-                    new RectF(10, 2, 24, 22),
-                    -55,
-                    110,
-                    false,
-                    paint
-                );
-
-            } else if (kind.equals("lock")) {
-                canvas.drawRoundRect(
-                    new RectF(4, 10, 20, 21),
-                    2,
-                    2,
-                    paint
-                );
-
-                canvas.drawArc(
-                    new RectF(7, 3, 17, 15),
-                    180,
-                    180,
-                    false,
-                    paint
-                );
-
-                canvas.drawCircle(12, 15, 1.2f, paint);
-
-            } else if (kind.equals("restart")) {
-                canvas.drawArc(
-                    new RectF(4, 4, 20, 20),
-                    -55,
-                    285,
-                    false,
-                    paint
-                );
-
-                Path path = new Path();
-
-                path.moveTo(16, 3);
-                path.lineTo(21, 4);
-                path.lineTo(20, 9);
-
-                canvas.drawPath(path, paint);
-
-            } else if (kind.equals("power")) {
-                canvas.drawArc(
-                    new RectF(4, 5, 20, 21),
-                    -50,
-                    280,
-                    false,
-                    paint
-                );
-
-                canvas.drawLine(12, 2, 12, 13, paint);
-
-            } else if (kind.equals("chevron")) {
-                canvas.drawLine(8, 4, 16, 12, paint);
-                canvas.drawLine(16, 12, 8, 20, paint);
             }
 
-            canvas.restoreToCount(save);
+            @Override
+            protected void onPostExecute(JSONObject result) {
+                requestRunning = false;
+
+                setConnection(result != null);
+
+                if (result == null)
+                    return;
+
+                if (cpuValue != null) {
+                    JSONArray sensors = result.optJSONArray("sensors");
+                    double cpu = findSensor(sensors, "Load", "CPU");
+                    double gpu = findSensor(sensors, "Load", "GPU");
+
+                    cpuValue.setText(cpu < 0 ? "--" : format(cpu) + "%");
+                    gpuValue.setText(gpu < 0 ? "--" : format(gpu) + "%");
+                }
+
+                if (ramValue != null) {
+                    JSONObject memory = result.optJSONObject("memory");
+                    if (memory != null)
+                        ramValue.setText(format(
+                                memory.optDouble("usagePercent", 0)) + "%");
+                }
+
+                JSONArray processes = result.optJSONArray("_processes");
+                if (processes != null)
+                    updateProcesses(processes);
+
+                if (currentTab == 1)
+                    loadHardware();
+                else if (currentTab == 2)
+                    loadShortcuts();
+            }
+        }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+    }
+
+    private double findSensor(JSONArray sensors, String type, String hardwareName) {
+        if (sensors == null)
+            return -1;
+
+        for (int i = 0; i < sensors.length(); i++) {
+            JSONObject s = sensors.optJSONObject(i);
+            if (s == null)
+                continue;
+
+            String sensorType = s.optString("type", "");
+            String hardware = s.optString("hardware", "");
+
+            if (sensorType.equalsIgnoreCase(type) &&
+                    hardware.toLowerCase().contains(
+                            hardwareName.toLowerCase())) {
+                return s.optDouble("value", -1);
+            }
         }
+
+        return -1;
     }
 
-    private GradientDrawable round(
-        int color,
-        int radius
-    ) {
-        GradientDrawable d = new GradientDrawable();
+    private void setConnection(boolean connected) {
+        if (connectionLabel == null)
+            return;
 
-        d.setColor(color);
-        d.setCornerRadius(dp(radius));
-
-        return d;
+        connectionLabel.setText(connected ? "● CONNECTED" : "● OFFLINE");
+        connectionLabel.setTextColor(connected ? ACCENT : ORANGE);
     }
 
-    private LinearLayout.LayoutParams weightLp() {
-        LinearLayout.LayoutParams p =
-            new LinearLayout.LayoutParams(
-                0,
-                dp(compactLayout ? 82 : 112),
-                1
-            );
+    // ---------------------------------------------------------
+    // HTTP HELPERS
+    // ---------------------------------------------------------
 
-        p.rightMargin = dp(4);
-        p.leftMargin = dp(4);
-
-        return p;
+    private interface ApiCallback {
+        void success(JSONObject result);
+        void failure(String message);
     }
 
-    private int dp(int value) {
-        return (int)(
-            value *
-            getResources().getDisplayMetrics().density +
-            0.5f
-        );
+    private JSONObject requestJson(
+            String method,
+            String path,
+            JSONObject body) throws Exception {
+
+        String host = prefs.getString("ip", "");
+        String port = prefs.getString("port", "8765");
+        String token = prefs.getString("token", "");
+
+        URL url = new URL("http://" + host + ":" + port + path);
+        HttpURLConnection connection =
+                (HttpURLConnection) url.openConnection();
+
+        connection.setRequestMethod(method);
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        connection.setRequestProperty("Accept", "application/json");
+
+        if (body != null) {
+            connection.setDoOutput(true);
+            connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json; charset=utf-8");
+
+            OutputStream out = connection.getOutputStream();
+            out.write(body.toString().getBytes("UTF-8"));
+            out.flush();
+            out.close();
+        }
+
+        int code = connection.getResponseCode();
+
+        InputStream stream = code >= 200 && code < 300
+                ? connection.getInputStream()
+                : connection.getErrorStream();
+
+        String response = readStream(stream);
+        connection.disconnect();
+
+        if (code < 200 || code >= 300)
+            throw new Exception("HTTP " + code + ": " + response);
+
+        if (response.trim().startsWith("["))
+            return new JSONObject().put("items", new JSONArray(response));
+
+        return new JSONObject(response);
     }
 
-    private EditText input(
-        String hint,
-        String value,
-        int type
-    ) {
-        EditText e = new EditText(this);
+    private String readStream(InputStream stream) throws Exception {
+        if (stream == null)
+            return "";
 
-        e.setSingleLine(true);
-        e.setText(value);
-        e.setHint(hint);
-        e.setTextColor(TEXT);
-        e.setHintTextColor(MUTED);
-        e.setInputType(type);
-        e.setTextSize(15);
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(stream, "UTF-8"));
 
-        return e;
+        StringBuilder builder = new StringBuilder();
+        String line;
+
+        while ((line = reader.readLine()) != null)
+            builder.append(line);
+
+        reader.close();
+        return builder.toString();
     }
 
-    // Pairing screen and connection settings
+    private void apiGet(String path, ApiCallback callback) {
+        new AsyncTask<Void, Void, JSONObject>() {
+            String error;
+
+            @Override
+            protected JSONObject doInBackground(Void... params) {
+                try {
+                    return requestJson("GET", path, null);
+                } catch (Exception ex) {
+                    error = ex.getMessage();
+                    return null;
+                }
+            }
+
+            @Override
+            protected void onPostExecute(JSONObject result) {
+                if (result != null)
+                    callback.success(result);
+                else
+                    callback.failure(error == null ? "Connection failed" : error);
+            }
+        }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+    }
+
+    private void apiPost(
+            String path,
+            JSONObject body,
+            ApiCallback callback) {
+
+        new AsyncTask<Void, Void, JSONObject>() {
+            String error;
+
+            @Override
+            protected JSONObject doInBackground(Void... params) {
+                try {
+                    return requestJson("POST", path, body);
+                } catch (Exception ex) {
+                    error = ex.getMessage();
+                    return null;
+                }
+            }
+
+            @Override
+            protected void onPostExecute(JSONObject result) {
+                if (result != null)
+                    callback.success(result);
+                else
+                    callback.failure(error == null ? "Request failed" : error);
+            }
+        }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+    }
+
+    // ---------------------------------------------------------
+    // PAIRING AND SETTINGS
+    // ---------------------------------------------------------
+
     private void showSettings() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-
-        box.setPadding(
-            dp(20),
-            dp(8),
-            dp(20),
-            0
-        );
-
+        box.setPadding(dp(15), dp(5), dp(15), 0);
         box.setBackgroundColor(PANEL);
 
         final EditText ip = input(
-            "192.168.1.10",
-            prefs.getString("ip", ""),
-            InputType.TYPE_CLASS_TEXT |
-                InputType.TYPE_TEXT_VARIATION_URI
-        );
+                "PC IP address",
+                prefs.getString("ip", ""),
+                InputType.TYPE_CLASS_TEXT);
 
         final EditText port = input(
-            "8765",
-            prefs.getString("port", "8765"),
-            InputType.TYPE_CLASS_NUMBER
-        );
+                "Port",
+                prefs.getString("port", "8765"),
+                InputType.TYPE_CLASS_NUMBER);
 
         final EditText code = input(
-            "8-digit pairing code",
-            "",
-            InputType.TYPE_CLASS_NUMBER
-        );
+                "8-digit pairing code",
+                "",
+                InputType.TYPE_CLASS_NUMBER);
 
-        code.setInputType(
-            InputType.TYPE_CLASS_NUMBER |
-                InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        );
-
-        box.addView(
-            text("PC IP ADDRESS", 11, MUTED, true)
-        );
-
+        box.addView(text("PC IP ADDRESS", 10, MUTED, true));
         box.addView(ip);
-
-        box.addView(
-            text("PORT", 11, MUTED, true)
-        );
-
+        box.addView(text("PORT", 10, MUTED, true));
         box.addView(port);
-
-        box.addView(
-            text(
-                "8-DIGIT CODE FROM WINDOWS",
-                11,
-                MUTED,
-                true
-            )
-        );
-
+        box.addView(text("PAIRING CODE (ONLY NEEDED FOR FIRST PAIRING)", 10, MUTED, true));
         box.addView(code);
 
-        final AlertDialog dialog =
-            new AlertDialog.Builder(this)
-                .setTitle("Pair PhonePanel")
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Connection settings")
                 .setView(box)
-                .setPositiveButton("Pair & Connect", null)
+                .setPositiveButton("Connect", null)
                 .setNegativeButton("Cancel", null)
                 .create();
 
-        dialog.setOnShowListener(
-            new android.content.DialogInterface.OnShowListener() {
-                @Override
-                public void onShow(
-                    android.content.DialogInterface d
-                ) {
-                    dialog.getButton(
-                        AlertDialog.BUTTON_POSITIVE
-                    ).setOnClickListener(
-                        new View.OnClickListener() {
+        dialog.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(android.content.DialogInterface d) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                        .setOnClickListener(new View.OnClickListener() {
                             @Override
                             public void onClick(View v) {
-                                String host =
-                                    ip.getText().toString().trim();
+                                String host = ip.getText().toString().trim();
+                                String portText = port.getText().toString().trim();
+                                String pairingCode = code.getText().toString().trim();
 
-                                String portText =
-                                    port.getText().toString().trim();
-
-                                String pairingCode =
-                                    code.getText().toString().trim();
-
-                                if (host.length() == 0 ||
-                                    pairingCode.length() != 8 ||
-                                    !pairingCode.matches("[0-9]{8}")) {
-
-                                    Toast.makeText(
-                                        MainActivity.this,
-                                        "Enter PC IP and the 8-digit code",
-                                        Toast.LENGTH_LONG
-                                    ).show();
-
+                                if (host.length() == 0 || portText.length() == 0) {
+                                    toast("Enter PC address and port");
                                     return;
                                 }
 
                                 int portNumber;
 
                                 try {
-                                    portNumber =
-                                        Integer.parseInt(portText);
-
-                                    if (portNumber < 1 ||
-                                        portNumber > 65535) {
+                                    portNumber = Integer.parseInt(portText);
+                                    if (portNumber < 1 || portNumber > 65535)
                                         throw new Exception();
-                                    }
                                 } catch (Exception ex) {
-                                    Toast.makeText(
-                                        MainActivity.this,
-                                        "Invalid port",
-                                        Toast.LENGTH_SHORT
-                                    ).show();
-
+                                    toast("Invalid port");
                                     return;
                                 }
 
                                 prefs.edit()
-                                    .putString("ip", host)
-                                    .putString("port", portText)
-                                    .commit();
+                                        .putString("ip", host)
+                                        .putString("port", portText)
+                                        .commit();
 
-                                new PairTask(
-                                    dialog,
-                                    host,
-                                    portNumber,
-                                    pairingCode
-                                ).execute();
+                                if (pairingCode.length() == 0 &&
+                                        prefs.getString("token", "").length() > 0) {
+                                    dialog.dismiss();
+                                    refreshData();
+                                    return;
+                                }
+
+                                if (!pairingCode.matches("[0-9]{8}")) {
+                                    toast("Enter the 8-digit pairing code");
+                                    return;
+                                }
+
+                                pair(host, portNumber, pairingCode, dialog);
                             }
-                        }
-                    );
-                }
+                        });
             }
-        );
+        });
 
         dialog.show();
     }
 
-    // Test an already paired connection
-    private void testSavedConnection() {
-        final String host =
-            prefs.getString("ip", "");
+    private void pair(
+            final String host,
+            final int port,
+            final String code,
+            final AlertDialog dialog) {
 
-        final String portText =
-            prefs.getString("port", "8765");
+        new AsyncTask<Void, Void, String>() {
+            String newToken;
 
-        final String token =
-            prefs.getString("token", "");
-
-        if (host.length() == 0 || token.length() == 0)
-            return;
-
-        int portNumber;
-
-        try {
-            portNumber = Integer.parseInt(portText);
-        } catch (Exception ex) {
-            return;
-        }
-
-        new AsyncTask<Void, Void, Boolean>() {
             @Override
-            protected Boolean doInBackground(Void... params) {
+            protected String doInBackground(Void... params) {
                 HttpURLConnection connection = null;
 
                 try {
-                    URL url = new URL(
-                        "http://" + host + ":" +
-                        portText + "/api/status"
-                    );
+                    URL url = new URL("http://" + host + ":" + port + "/api/pair");
+                    connection = (HttpURLConnection) url.openConnection();
 
-                    connection =
-                        (HttpURLConnection) url.openConnection();
-
-                    connection.setRequestMethod("GET");
-                    connection.setConnectTimeout(5000);
-                    connection.setReadTimeout(5000);
-
+                    connection.setRequestMethod("POST");
+                    connection.setConnectTimeout(6000);
+                    connection.setReadTimeout(6000);
+                    connection.setDoOutput(true);
                     connection.setRequestProperty(
-                        "Authorization",
-                        "Bearer " + token
-                    );
+                            "Content-Type",
+                            "application/json; charset=utf-8");
 
-                    return connection.getResponseCode() == 200;
+                    JSONObject body = new JSONObject();
+                    body.put("code", code);
 
+                    OutputStream out = connection.getOutputStream();
+                    out.write(body.toString().getBytes("UTF-8"));
+                    out.flush();
+                    out.close();
+
+                    int response = connection.getResponseCode();
+                    InputStream stream = response >= 200 && response < 300
+                            ? connection.getInputStream()
+                            : connection.getErrorStream();
+
+                    String resultText = readStream(stream);
+                    connection.disconnect();
+                    connection = null;
+
+                    if (response != 200)
+                        return "Pairing failed: HTTP " + response;
+
+                    JSONObject result = new JSONObject(resultText);
+                    newToken = result.optString("token", "");
+
+                    if (newToken.length() == 0)
+                        return "Windows did not return a session token";
+
+                    return null;
                 } catch (Exception ex) {
-                    return false;
+                    return ex.getMessage();
                 } finally {
                     if (connection != null)
                         connection.disconnect();
@@ -1527,203 +983,146 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            protected void onPostExecute(Boolean connected) {
-                if (statusText != null) {
-                    if (connected) {
-                        statusText.setText("  CONNECTED");
-                        statusText.setTextColor(ACCENT);
-                    } else {
-                        statusText.setText("  NOT CONNECTED");
-                        statusText.setTextColor(
-                            Color.rgb(255, 195, 105)
-                        );
-                    }
+            protected void onPostExecute(String error) {
+                if (error != null) {
+                    toast(error);
+                    return;
                 }
+
+                prefs.edit().putString("token", newToken).commit();
+                dialog.dismiss();
+                setConnection(true);
+                toast("PhonePanel paired successfully");
+                refreshData();
             }
-        }.execute();
+        }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
     }
 
-    // Initial pairing and session token retrieval
-    private class PairTask
-        extends AsyncTask<Void, Void, String> {
+    // ---------------------------------------------------------
+    // UI HELPERS
+    // ---------------------------------------------------------
 
-        private final AlertDialog dialog;
-        private final String host;
-        private final int port;
-        private final String code;
+    private void heading(String title, String subtitle) {
+        TextView t = text(title, 11, ACCENT, true);
+        t.setPadding(0, dp(8), 0, dp(2));
+        content.addView(t);
 
-        private String sessionToken;
+        TextView s = text(subtitle, 17, TEXT, true);
+        s.setPadding(0, 0, 0, dp(6));
+        content.addView(s);
+    }
 
-        PairTask(
-            AlertDialog dialog,
-            String host,
-            int port,
-            String code
-        ) {
-            this.dialog = dialog;
-            this.host = host;
-            this.port = port;
-            this.code = code;
-        }
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(11), dp(9), dp(11), dp(9));
+        c.setBackgroundDrawable(round(PANEL, 12));
 
-        @Override
-        protected String doInBackground(Void... params) {
-            HttpURLConnection connection = null;
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(7);
+        c.setLayoutParams(lp);
 
-            try {
-                URL pairUrl = new URL(
-                    "http://" + host + ":" +
-                    port + "/api/pair"
-                );
+        return c;
+    }
 
-                connection =
-                    (HttpURLConnection) pairUrl.openConnection();
+    private void addInfoCard(String title, String detail) {
+        LinearLayout c = card();
+        c.addView(text(title, 12, TEXT, true));
+        c.addView(text(detail, 10, MUTED, false));
+        content.addView(c);
+    }
 
-                connection.setRequestMethod("POST");
-                connection.setConnectTimeout(6000);
-                connection.setReadTimeout(6000);
-                connection.setDoOutput(true);
+    private LinearLayout metric(String title, TextView value, String detail) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(9), dp(8), dp(5), dp(8));
+        c.setBackgroundDrawable(round(PANEL, 10));
 
-                connection.setRequestProperty(
-                    "Content-Type",
-                    "application/json; charset=utf-8"
-                );
+        c.addView(text(title, 10, MUTED, true));
+        c.addView(value);
+        c.addView(text(detail, 9, MUTED, false));
 
-                JSONObject request = new JSONObject();
-                request.put("code", code);
+        return c;
+    }
 
-                byte[] data =
-                    request.toString().getBytes("UTF-8");
+    private LinearLayout.LayoutParams metricLp() {
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(0, dp(82), 1);
+        lp.leftMargin = dp(3);
+        lp.rightMargin = dp(3);
+        return lp;
+    }
 
-                OutputStream output =
-                    connection.getOutputStream();
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold)
+            t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return t;
+    }
 
-                output.write(data);
-                output.flush();
-                output.close();
+    private Button actionButton(String title, int color) {
+        Button b = new Button(this);
+        b.setText(title);
+        b.setTextSize(10);
+        b.setTextColor(TEXT);
+        b.setAllCaps(false);
+        b.setBackgroundDrawable(round(color, 9));
 
-                int response =
-                    connection.getResponseCode();
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(-1, dp(38));
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(4);
+        b.setLayoutParams(lp);
 
-                InputStream stream =
-                    response >= 200 && response < 300
-                        ? connection.getInputStream()
-                        : connection.getErrorStream();
+        return b;
+    }
 
-                String responseText =
-                    readStream(stream);
+    private Button smallButton(String title) {
+        Button b = new Button(this);
+        b.setText(title);
+        b.setTextSize(10);
+        b.setTextColor(TEXT);
+        b.setAllCaps(false);
+        b.setBackgroundDrawable(round(PANEL2, 8));
+        return b;
+    }
 
-                connection.disconnect();
-                connection = null;
+    private EditText input(String hint, String value, int type) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setText(value);
+        e.setHint(hint);
+        e.setTextColor(TEXT);
+        e.setHintTextColor(MUTED);
+        e.setInputType(type);
+        e.setTextSize(14);
+        return e;
+    }
 
-                if (response != 200) {
-                    return "Pairing failed (HTTP " +
-                        response + ")";
-                }
+    private GradientDrawable round(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
+    }
 
-                JSONObject result =
-                    new JSONObject(responseText);
+    private int dp(int value) {
+        return (int) (value *
+                getResources().getDisplayMetrics().density + 0.5f);
+    }
 
-                sessionToken =
-                    result.optString("token", "");
+    private String format(double value) {
+        return String.format(java.util.Locale.US, "%.1f", value);
+    }
 
-                if (sessionToken.length() == 0) {
-                    return "Windows did not return a session token";
-                }
-
-                // Verify the received session token
-                URL testUrl = new URL(
-                    "http://" + host + ":" +
-                    port + "/api/status"
-                );
-
-                connection =
-                    (HttpURLConnection) testUrl.openConnection();
-
-                connection.setRequestMethod("GET");
-                connection.setConnectTimeout(6000);
-                connection.setReadTimeout(6000);
-
-                connection.setRequestProperty(
-                    "Authorization",
-                    "Bearer " + sessionToken
-                );
-
-                int testResponse =
-                    connection.getResponseCode();
-
-                if (testResponse != 200) {
-                    return "Pairing succeeded, but connection test failed (HTTP " +
-                        testResponse + ")";
-                }
-
-                return null;
-
-            } catch (Exception ex) {
-                return "Connection error: " +
-                    ex.getMessage();
-
-            } finally {
-                if (connection != null)
-                    connection.disconnect();
-            }
-        }
-
-        private String readStream(InputStream stream)
-            throws Exception {
-
-            if (stream == null)
-                return "";
-
-            BufferedReader reader =
-                new BufferedReader(
-                    new InputStreamReader(
-                        stream,
-                        "UTF-8"
-                    )
-                );
-
-            StringBuilder result =
-                new StringBuilder();
-
-            String line;
-
-            while ((line = reader.readLine()) != null) {
-                result.append(line);
-            }
-
-            reader.close();
-
-            return result.toString();
-        }
-
-        @Override
-        protected void onPostExecute(String error) {
-            if (error == null) {
-                prefs.edit()
-                    .putString("token", sessionToken)
-                    .commit();
-
-                if (statusText != null) {
-                    statusText.setText("  CONNECTED");
-                    statusText.setTextColor(ACCENT);
-                }
-
-                Toast.makeText(
-                    MainActivity.this,
-                    "PhonePanel connected successfully",
-                    Toast.LENGTH_LONG
-                ).show();
-
-                dialog.dismiss();
-
-            } else {
-                Toast.makeText(
-                    MainActivity.this,
-                    error,
-                    Toast.LENGTH_LONG
-                ).show();
-            }
-        }
+    private void toast(String message) {
+        Toast.makeText(
+                MainActivity.this,
+                message == null ? "Unknown error" : message,
+                Toast.LENGTH_LONG).show();
     }
 }

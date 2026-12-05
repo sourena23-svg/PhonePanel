@@ -1,81 +1,329 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Runtime.InteropServices;
 using LibreHardwareMonitor.Hardware;
 
-namespace PhonePanel.Companion;
-
-internal static class SensorReader
+namespace PhonePanel.Companion
 {
-    public static object Read()
+    public sealed class SensorReader : IDisposable
     {
-        var computer = new Computer
+        private readonly object _lock = new object();
+        private readonly Computer _computer;
+
+        private readonly Dictionary<int, ProcessSample> _processSamples =
+            new Dictionary<int, ProcessSample>();
+
+        private bool _isOpen;
+        private bool _disposed;
+
+        private sealed class ProcessSample
         {
-            IsCpuEnabled = true,
-            IsGpuEnabled = true,
-            IsMemoryEnabled = true,
-            IsMotherboardEnabled = true,
-            IsControllerEnabled = true
-        };
+            public TimeSpan CpuTime { get; set; }
+            public DateTime SampleTime { get; set; }
+        }
 
-        try
+        public SensorReader()
         {
-            computer.Open();
-            var sensors = new List<object>();
-            foreach (var hardware in computer.Hardware)
+            _computer = new Computer
             {
-                UpdateTree(hardware);
-                foreach (var sensor in EnumerateSensors(hardware))
-                {
-                    if (sensor.Value is not float value) continue;
-                    if (sensor.SensorType is not (SensorType.Temperature or SensorType.Load or
-                        SensorType.Clock or SensorType.Fan or SensorType.Power or
-                        SensorType.Data or SensorType.SmallData)) continue;
-
-                    sensors.Add(new
-                    {
-                        hardware = hardware.Name,
-                        hardwareType = hardware.HardwareType.ToString(),
-                        name = sensor.Name,
-                        type = sensor.SensorType.ToString(),
-                        value = Math.Round(value, 2),
-                        unit = sensor.SensorType switch
-                        {
-                            SensorType.Temperature => "°C",
-                            SensorType.Load => "%",
-                            SensorType.Clock => "MHz",
-                            SensorType.Fan => "RPM",
-                            SensorType.Power => "W",
-                            SensorType.Data => "GB",
-                            SensorType.SmallData => "MB",
-                            _ => ""
-                        }
-                    });
-                }
-            }
-
-            return new
-            {
-                timestamp = DateTimeOffset.Now,
-                computer = Environment.MachineName,
-                uptimeSeconds = Environment.TickCount64 / 1000,
-                sensors,
-                note = sensors.Count == 0
-                    ? "No supported sensor values were exposed by hardware/driver."
-                    : "Only values exposed by hardware and drivers are reported."
+                IsCpuEnabled = true,
+                IsGpuEnabled = true,
+                IsMemoryEnabled = true,
+                IsMotherboardEnabled = true,
+                IsControllerEnabled = true,
+                IsNetworkEnabled = false,
+                IsStorageEnabled = true
             };
         }
-        finally { computer.Close(); }
-    }
 
-    private static void UpdateTree(IHardware hardware)
-    {
-        hardware.Update();
-        foreach (var child in hardware.SubHardware) UpdateTree(child);
-    }
+        private void EnsureOpen()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(SensorReader));
 
-    private static IEnumerable<ISensor> EnumerateSensors(IHardware hardware)
-    {
-        foreach (var sensor in hardware.Sensors) yield return sensor;
-        foreach (var child in hardware.SubHardware)
-            foreach (var sensor in EnumerateSensors(child))
-                yield return sensor;
+            if (_isOpen)
+                return;
+
+            _computer.Open();
+            _isOpen = true;
+        }
+
+        private void UpdateHardware(IHardware hardware)
+        {
+            try
+            {
+                hardware.Update();
+
+                foreach (IHardware subHardware in hardware.SubHardware)
+                    UpdateHardware(subHardware);
+            }
+            catch
+            {
+                // بعضی سخت‌افزارها ممکن است اطلاعات قابل خواندن نداشته باشند.
+            }
+        }
+
+        public object Read()
+        {
+            lock (_lock)
+            {
+                EnsureOpen();
+
+                var sensors = new List<object>();
+                var hardwareList = new List<object>();
+
+                try
+                {
+                    foreach (IHardware hardware in _computer.Hardware)
+                    {
+                        UpdateHardware(hardware);
+
+                        hardwareList.Add(new
+                        {
+                            name = hardware.Name,
+                            type = hardware.HardwareType.ToString(),
+                            identifier = hardware.Identifier.ToString()
+                        });
+
+                        AddHardwareSensors(hardware, sensors);
+                    }
+                }
+                catch
+                {
+                    // خطای خواندن یک قطعه نباید کل پاسخ API را متوقف کند.
+                }
+
+                MemoryStatus memory = GetMemoryStatus();
+
+                return new
+                {
+                    timestamp = DateTime.UtcNow.ToString("o"),
+                    computer = Environment.MachineName,
+                    uptimeSeconds = Environment.TickCount64 / 1000,
+                    processorCount = Environment.ProcessorCount,
+
+                    memory = new
+                    {
+                        totalMb = memory.TotalPhysicalMb,
+                        availableMb = memory.AvailablePhysicalMb,
+                        usedMb = memory.UsedPhysicalMb,
+                        usagePercent = memory.UsagePercent
+                    },
+
+                    hardware = hardwareList,
+                    sensors = sensors,
+
+                    note = "Only hardware values exposed by Windows and the hardware drivers are reported. Unsupported values are not fabricated."
+                };
+            }
+        }
+
+        private void AddHardwareSensors(IHardware hardware, List<object> sensors)
+        {
+            foreach (ISensor sensor in hardware.Sensors)
+            {
+                if (!sensor.Value.HasValue)
+                    continue;
+
+                sensors.Add(new
+                {
+                    hardware = hardware.Name,
+                    hardwareType = hardware.HardwareType.ToString(),
+                    name = sensor.Name,
+                    type = sensor.SensorType.ToString(),
+                    value = Math.Round(sensor.Value.Value, 2),
+                    identifier = sensor.Identifier.ToString()
+                });
+            }
+
+            foreach (IHardware subHardware in hardware.SubHardware)
+                AddHardwareSensors(subHardware, sensors);
+        }
+
+        public object ReadProcesses()
+        {
+            lock (_lock)
+            {
+                DateTime now = DateTime.UtcNow;
+                var processes = new List<object>();
+                var currentSamples = new Dictionary<int, ProcessSample>();
+
+                Process[] runningProcesses = Process.GetProcesses();
+
+                try
+                {
+                    foreach (Process process in runningProcesses)
+                    {
+                        try
+                        {
+                            int processId = process.Id;
+                            string processName = process.ProcessName;
+                            long memoryBytes = process.WorkingSet64;
+                            TimeSpan cpuTime = process.TotalProcessorTime;
+
+                            double cpuPercent = 0;
+
+                            if (_processSamples.TryGetValue(processId, out ProcessSample previous))
+                            {
+                                double elapsedSeconds =
+                                    (now - previous.SampleTime).TotalSeconds;
+
+                                double cpuSeconds =
+                                    (cpuTime - previous.CpuTime).TotalSeconds;
+
+                                if (elapsedSeconds > 0 && cpuSeconds >= 0)
+                                {
+                                    cpuPercent =
+                                        (cpuSeconds / elapsedSeconds) *
+                                        100.0 /
+                                        Math.Max(1, Environment.ProcessorCount);
+                                }
+                            }
+
+                            cpuPercent = Math.Max(0, Math.Min(100, cpuPercent));
+
+                            currentSamples[processId] = new ProcessSample
+                            {
+                                CpuTime = cpuTime,
+                                SampleTime = now
+                            };
+
+                            processes.Add(new
+                            {
+                                id = processId,
+                                name = processName,
+                                cpuPercent = Math.Round(cpuPercent, 1),
+                                ramMb = Math.Round(memoryBytes / 1024.0 / 1024.0, 1),
+                                memoryBytes = memoryBytes
+                            });
+                        }
+                        catch
+                        {
+                            // برخی پردازش‌ها به دلیل سطح دسترسی قابل خواندن نیستند.
+                        }
+                    }
+                }
+                finally
+                {
+                    foreach (Process process in runningProcesses)
+                        process.Dispose();
+                }
+
+                _processSamples.Clear();
+
+                foreach (KeyValuePair<int, ProcessSample> sample in currentSamples)
+                    _processSamples[sample.Key] = sample.Value;
+
+                var sortedProcesses = processes
+                    .OrderByDescending(p => GetCpuValue(p))
+                    .ToList();
+
+                return new
+                {
+                    timestamp = DateTime.UtcNow.ToString("o"),
+                    processorCount = Environment.ProcessorCount,
+                    processes = sortedProcesses
+                };
+            }
+        }
+
+        private static double GetCpuValue(object process)
+        {
+            var property = process.GetType().GetProperty("cpuPercent");
+
+            if (property == null)
+                return 0;
+
+            object value = property.GetValue(process);
+
+            return value == null ? 0 : Convert.ToDouble(value);
+        }
+
+        private sealed class MemoryStatus
+        {
+            public double TotalPhysicalMb { get; set; }
+            public double AvailablePhysicalMb { get; set; }
+            public double UsedPhysicalMb { get; set; }
+            public double UsagePercent { get; set; }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        private class MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+
+            public MEMORYSTATUSEX()
+            {
+                dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+            }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GlobalMemoryStatusEx(
+            [In, Out] MEMORYSTATUSEX lpBuffer);
+
+        private static MemoryStatus GetMemoryStatus()
+        {
+            var result = new MemoryStatus();
+
+            try
+            {
+                var status = new MEMORYSTATUSEX();
+
+                if (GlobalMemoryStatusEx(status))
+                {
+                    double total = status.ullTotalPhys / 1024.0 / 1024.0;
+                    double available = status.ullAvailPhys / 1024.0 / 1024.0;
+                    double used = Math.Max(0, total - available);
+
+                    result.TotalPhysicalMb = Math.Round(total, 1);
+                    result.AvailablePhysicalMb = Math.Round(available, 1);
+                    result.UsedPhysicalMb = Math.Round(used, 1);
+                    result.UsagePercent = total > 0
+                        ? Math.Round((used / total) * 100.0, 1)
+                        : 0;
+                }
+            }
+            catch
+            {
+                // اگر اطلاعات حافظه در دسترس نبود، مقادیر صفر برمی‌گردند.
+            }
+
+            return result;
+        }
+
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                if (_disposed)
+                    return;
+
+                try
+                {
+                    if (_isOpen)
+                        _computer.Close();
+                }
+                catch
+                {
+                    // آزادسازی منابع در صورت خطای درایور.
+                }
+
+                _isOpen = false;
+                _disposed = true;
+                _processSamples.Clear();
+            }
+        }
     }
 }

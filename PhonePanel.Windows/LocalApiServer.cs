@@ -11,6 +11,8 @@ internal sealed class LocalApiServer : IDisposable
 {
     private readonly AppSettings settings;
     private readonly HttpListener listener = new();
+    private readonly SensorReader sensorReader = new();
+
     private CancellationTokenSource? cts;
 
     public event Action<string>? Log;
@@ -29,11 +31,9 @@ internal sealed class LocalApiServer : IDisposable
 
         listener.Prefixes.Clear();
         listener.Prefixes.Add($"http://+:{settings.Port}/");
-
         listener.Start();
 
         cts = new CancellationTokenSource();
-
         _ = Task.Run(() => ListenLoop(cts.Token));
 
         Log?.Invoke($"Server listening on port {settings.Port}");
@@ -85,25 +85,24 @@ internal sealed class LocalApiServer : IDisposable
             }
 
             string path = c.Request.Url?.AbsolutePath ?? "/";
+            string method = c.Request.HttpMethod;
 
             // Public health check
-            if (path == "/api/health" &&
-                c.Request.HttpMethod == "GET")
+            if (path == "/api/health" && method == "GET")
             {
                 await Json(c, new
                 {
                     app = "PhonePanel Companion",
                     status = "online",
-                    version = "1.0.0",
+                    version = "1.1.0",
                     port = settings.Port
                 });
 
                 return;
             }
 
-            // Initial pairing using the 8-digit code
-            if (path == "/api/pair" &&
-                c.Request.HttpMethod == "POST")
+            // Initial pairing
+            if (path == "/api/pair" && method == "POST")
             {
                 using var body = await ReadBody(c);
 
@@ -113,8 +112,7 @@ internal sealed class LocalApiServer : IDisposable
                         : "";
 
                 byte[] provided = Encoding.UTF8.GetBytes(code);
-                byte[] expected =
-                    Encoding.UTF8.GetBytes(settings.PairingCode);
+                byte[] expected = Encoding.UTF8.GetBytes(settings.PairingCode);
 
                 bool valid =
                     provided.Length == expected.Length &&
@@ -133,7 +131,6 @@ internal sealed class LocalApiServer : IDisposable
                     });
 
                     Log?.Invoke("Rejected pairing attempt.");
-
                     return;
                 }
 
@@ -144,11 +141,10 @@ internal sealed class LocalApiServer : IDisposable
                 });
 
                 Log?.Invoke("Phone paired successfully.");
-
                 return;
             }
 
-            // All remaining API endpoints require the session token
+            // All remaining endpoints require the session token
             if (!Authorized(c))
             {
                 c.Response.StatusCode = 401;
@@ -161,18 +157,21 @@ internal sealed class LocalApiServer : IDisposable
                 return;
             }
 
-            if (path == "/api/status" &&
-                c.Request.HttpMethod == "GET")
+            if (path == "/api/status" && method == "GET")
             {
-                await Json(c, SensorReader.Read());
+                await Json(c, sensorReader.Read());
             }
-            else if (path == "/api/shortcuts" &&
-                     c.Request.HttpMethod == "GET")
+            else if (path == "/api/processes" && method == "GET")
+            {
+                // CPU and RAM usage per process.
+                // CPU is sampled between successive requests.
+                await Json(c, sensorReader.ReadProcesses());
+            }
+            else if (path == "/api/shortcuts" && method == "GET")
             {
                 await Json(c, ShortcutCatalog.List());
             }
-            else if (path == "/api/launch" &&
-                     c.Request.HttpMethod == "POST")
+            else if (path == "/api/launch" && method == "POST")
             {
                 using var body = await ReadBody(c);
 
@@ -190,8 +189,7 @@ internal sealed class LocalApiServer : IDisposable
                     success = ok
                 });
             }
-            else if (path == "/api/volume" &&
-                     c.Request.HttpMethod == "POST")
+            else if (path == "/api/volume" && method == "POST")
             {
                 using var body = await ReadBody(c);
 
@@ -209,8 +207,7 @@ internal sealed class LocalApiServer : IDisposable
                     success = ok
                 });
             }
-            else if (path == "/api/media" &&
-                     c.Request.HttpMethod == "POST")
+            else if (path == "/api/media" && method == "POST")
             {
                 using var body = await ReadBody(c);
 
@@ -228,8 +225,7 @@ internal sealed class LocalApiServer : IDisposable
                     success = ok
                 });
             }
-            else if (path == "/api/lock" &&
-                     c.Request.HttpMethod == "POST")
+            else if (path == "/api/lock" && method == "POST")
             {
                 bool ok = WindowsActions.Lock();
 
@@ -238,8 +234,7 @@ internal sealed class LocalApiServer : IDisposable
                     success = ok
                 });
             }
-            else if (path == "/api/power" &&
-                     c.Request.HttpMethod == "POST")
+            else if (path == "/api/power" && method == "POST")
             {
                 using var body = await ReadBody(c);
 
@@ -302,15 +297,10 @@ internal sealed class LocalApiServer : IDisposable
     private bool Authorized(HttpListenerContext c)
     {
         string header = c.Request.Headers["Authorization"] ?? "";
-
         const string prefix = "Bearer ";
 
-        if (!header.StartsWith(
-            prefix,
-            StringComparison.OrdinalIgnoreCase))
-        {
+        if (!header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             return false;
-        }
 
         byte[] provided =
             Encoding.UTF8.GetBytes(header[prefix.Length..].Trim());
@@ -319,25 +309,19 @@ internal sealed class LocalApiServer : IDisposable
             Encoding.UTF8.GetBytes(settings.Token);
 
         return provided.Length == expected.Length &&
-            CryptographicOperations.FixedTimeEquals(
-                provided,
-                expected);
+            CryptographicOperations.FixedTimeEquals(provided, expected);
     }
 
-    private static async Task<JsonDocument> ReadBody(
-        HttpListenerContext c)
+    private static async Task<JsonDocument> ReadBody(HttpListenerContext c)
     {
         using var reader = new StreamReader(
             c.Request.InputStream,
             c.Request.ContentEncoding);
 
-        return JsonDocument.Parse(
-            await reader.ReadToEndAsync());
+        return JsonDocument.Parse(await reader.ReadToEndAsync());
     }
 
-    private static async Task Json(
-        HttpListenerContext c,
-        object value)
+    private static async Task Json(HttpListenerContext c, object value)
     {
         c.Response.ContentType = "application/json; charset=utf-8";
 
@@ -352,8 +336,10 @@ internal sealed class LocalApiServer : IDisposable
     public void Dispose()
     {
         Stop();
-        listener.Close();
-        cts?.Dispose();
+
+        try { sensorReader.Dispose(); } catch { }
+        try { listener.Close(); } catch { }
+        try { cts?.Dispose(); } catch { }
     }
 }
 
@@ -368,44 +354,40 @@ internal static class ShortcutCatalog
 
         var dirs = new[]
         {
-            Environment.GetFolderPath(
-                Environment.SpecialFolder.StartMenu),
-
-            Environment.GetFolderPath(
-                Environment.SpecialFolder.CommonStartMenu),
-
-            Environment.GetFolderPath(
-                Environment.SpecialFolder.DesktopDirectory),
-
-            Environment.GetFolderPath(
-                Environment.SpecialFolder.CommonDesktopDirectory)
+            Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu),
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
         };
 
         var result = new List<object>();
 
         foreach (var dir in dirs.Where(Directory.Exists).Distinct())
         {
-            foreach (var file in Directory
-                .EnumerateFiles(
-                    dir,
-                    "*.lnk",
-                    SearchOption.AllDirectories)
-                .Take(500))
+            try
             {
-                string id = Convert.ToHexString(
-                    SHA256.HashData(
-                        Encoding.UTF8.GetBytes(file)))[..16];
-
-                if (entries.ContainsKey(id))
-                    continue;
-
-                entries[id] = file;
-
-                result.Add(new
+                foreach (var file in Directory
+                    .EnumerateFiles(dir, "*.lnk", SearchOption.AllDirectories)
+                    .Take(500))
                 {
-                    id,
-                    name = Path.GetFileNameWithoutExtension(file)
-                });
+                    string id = Convert.ToHexString(
+                        SHA256.HashData(Encoding.UTF8.GetBytes(file)))[..16];
+
+                    if (entries.ContainsKey(id))
+                        continue;
+
+                    entries[id] = file;
+
+                    result.Add(new
+                    {
+                        id,
+                        name = Path.GetFileNameWithoutExtension(file)
+                    });
+                }
+            }
+            catch
+            {
+                // Ignore folders that Windows does not allow us to enumerate.
             }
         }
 
@@ -414,17 +396,13 @@ internal static class ShortcutCatalog
 
     public static bool Launch(string id)
     {
-        if (!entries.TryGetValue(id, out var path) ||
-            !File.Exists(path))
-        {
+        if (!entries.TryGetValue(id, out var path) || !File.Exists(path))
             return false;
-        }
 
-        Process.Start(
-            new ProcessStartInfo(path)
-            {
-                UseShellExecute = true
-            });
+        Process.Start(new ProcessStartInfo(path)
+        {
+            UseShellExecute = true
+        });
 
         return true;
     }
@@ -509,12 +487,11 @@ internal static class WindowsActions
         if (args.Length == 0)
             return false;
 
-        Process.Start(
-            new ProcessStartInfo("shutdown.exe", args)
-            {
-                CreateNoWindow = true,
-                UseShellExecute = false
-            });
+        Process.Start(new ProcessStartInfo("shutdown.exe", args)
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false
+        });
 
         return true;
     }
