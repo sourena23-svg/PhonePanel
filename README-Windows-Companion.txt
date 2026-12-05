@@ -1,34 +1,46 @@
-PhonePanel Windows Companion — starter milestone
+PhonePanel Windows Companion — integrated Windows app project
 
-This is the first Windows-side foundation, not the finished companion.
+IMPORTANT: This is a substantial first integrated Windows companion build, but it still requires a real build and hardware/network testing on the user's PC before it can be called release-ready.
 
-What this starter does:
-- Builds as a self-contained Windows x64 executable through GitHub Actions.
-- Starts an HTTP listener on 127.0.0.1:8765 (this computer only; not reachable from the phone yet).
-- Exposes GET /api/health.
-- Attempts to read CPU/GPU/memory/motherboard sensor values through LibreHardwareMonitor.
-- Reports only values actually exposed by the hardware and drivers.
+Included:
+- Windows Forms desktop UI and custom app/tray icon
+- requireAdministrator manifest (UAC elevation is mandatory)
+- Local LAN HTTP API on port 8765
+- Random pairing token saved under ProgramData\PhonePanel\settings.json
+- Bearer-token authentication for all API routes except /api/health
+- LibreHardwareMonitor sensor reading
+- Start-menu/Desktop shortcut listing and allow-listed shortcut launch
+- Volume/media hotkeys, workstation lock, optional shutdown/restart
+- Shutdown/restart disabled by default and require both app-side opt-in and `confirmed: true` in API request
+- GitHub Actions self-contained win-x64 publish workflow
 
-Important limitations in this milestone:
-- The server is deliberately restricted to this PC (127.0.0.1) for the first safe test.
-- No phone pairing or authentication yet.
-- No shutdown/restart/lock/media/volume commands.
-- The next milestone will add authenticated LAN access and pairing before the phone can connect.
+API routes:
+GET  /api/health                         (no token; status only)
+GET  /api/status                         (Bearer token)
+GET  /api/shortcuts                      (Bearer token)
+POST /api/launch   {"id":"..."}          (Bearer token; id must come from /api/shortcuts)
+POST /api/volume   {"action":"up|down|mute"}
+POST /api/media    {"action":"playpause|next|previous"}
+POST /api/lock
+POST /api/power    {"action":"shutdown|restart","confirmed":true}
 
-How to add:
-1. Extract this ZIP into the root of your existing PhonePanel repository.
-   It adds the PhonePanel.Windows folder and one workflow under .github/workflows.
-   It does not replace the Android app files.
-2. Open GitHub Desktop, review the added files, commit and push.
-3. On GitHub, open Actions and run "Build Windows Companion" (or let the push trigger it).
-4. Download the "PhonePanel-Windows-Companion" artifact from the completed workflow.
+Security / testing notes:
+- The app requires Administrator.
+- The HTTP API uses HTTP on the private LAN, not HTTPS. Use only on a trusted private Wi-Fi network; do not port-forward 8765 or expose it to the internet.
+- Keep the pairing token private. It is a bearer secret.
+- Windows Firewall may need a Private-network inbound rule for PhonePanel.Companion.exe / TCP 8765. Do not allow Public networks.
+- Power commands are disabled by default in the UI.
+- The app does not yet auto-create firewall rules, auto-start at Windows login, or provide a QR pairing screen.
+- Phone-side API integration is not yet implemented. This project only prepares the Windows endpoint.
+- Some sensors may be unavailable depending on BIOS, drivers, GPU and hardware support. Missing sensors are not fabricated.
+- LibreHardwareMonitor may require elevated execution for some sensors.
 
-First run:
-- Extract the artifact ZIP.
-- Run PhonePanel.Windows.exe.
-- Keep the console window open.
-- On the same PC, open http://127.0.0.1:8765/api/health in a browser.
-  A JSON response with status "online" confirms the local server is running.
-- The phone cannot connect in this milestone; that is intentional.
-
-If the build fails, send me the Actions error log before changing anything.
+How to install into the existing repository:
+1. Make a backup/commit of your current working repository first.
+2. Extract this ZIP.
+3. Copy the PhonePanel.Windows folder into the repository root, replacing the previous PhonePanel.Windows folder when asked.
+4. Copy .github/workflows/build-windows-companion.yml into the existing .github/workflows folder. Replace the older file with the same name.
+5. Do NOT replace or delete the Android app folder or Android workflow.
+6. Review GitHub Desktop Changes, commit, then Push origin.
+7. Wait for Build Windows Companion in Actions and download artifact PhonePanel-Windows-Companion.
+8. Extract artifact and run PhonePanel.Companion.exe; UAC elevation is required.
