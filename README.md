@@ -62,7 +62,7 @@ PhonePanel consists of two applications:
 
 ### Windows
 - Windows 11
-- .NET 10 Windows Desktop Runtime
+- NET 10 Windows Desktop Runtime (for framework-dependent builds)
 - A supported hardware monitoring environment
 - Windows Firewall permission for the PhonePanel connection
 
@@ -127,7 +127,7 @@ Hardware sensor availability may vary between PCs and graphics cards. Some readi
 
 ## Open Source
 
-PhonePanel is intended to be an open-source project. See the repository's `LICENSE` file for the applicable terms.
+PhonePanel is open-source software licensed under the MIT License. See the repository's `LICENSE` file for the applicable terms.
 
 Contributions, bug reports, and suggestions are welcome.
 
