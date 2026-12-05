@@ -117,6 +117,12 @@ PhonePanel is intended to be an open-source project. See the repository's `LICEN
 
 Contributions, bug reports, and suggestions are welcome.
 
+## Documentation
+
+- [Windows Companion Guide](README-Windows-Companion.md) – Windows installation, network configuration, firewall setup, pairing, and troubleshooting.
+- [Changelog](CHANGELOG.md) – Project version history.
+- [License](LICENSE) – MIT License.
+
 ## Version
 
 Current release: **v1.0.0**
