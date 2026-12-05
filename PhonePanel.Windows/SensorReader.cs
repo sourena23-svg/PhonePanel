@@ -71,7 +71,7 @@ namespace PhonePanel.Companion
             {
                 EnsureOpen();
 
-                var sensors = new List<object>();
+                var sensors = new List<SensorData>();
                 var hardwareList = new List<object>();
 
                 try
@@ -112,6 +112,7 @@ namespace PhonePanel.Companion
                         usagePercent = memory.UsagePercent
                     },
 
+                    metrics = BuildMetrics(sensors, memory),
                     hardware = hardwareList,
                     sensors = sensors,
 
@@ -120,14 +121,14 @@ namespace PhonePanel.Companion
             }
         }
 
-        private void AddHardwareSensors(IHardware hardware, List<object> sensors)
+        private void AddHardwareSensors(IHardware hardware, List<SensorData> sensors)
         {
             foreach (ISensor sensor in hardware.Sensors)
             {
                 if (!sensor.Value.HasValue)
                     continue;
 
-                sensors.Add(new
+                sensors.Add(new SensorData
                 {
                     hardware = hardware.Name,
                     hardwareType = hardware.HardwareType.ToString(),
@@ -239,6 +240,97 @@ namespace PhonePanel.Companion
             object value = property.GetValue(process);
 
             return value == null ? 0 : Convert.ToDouble(value);
+        }
+
+
+        private sealed class SensorData
+        {
+            public string hardware { get; set; } = "";
+            public string hardwareType { get; set; } = "";
+            public string name { get; set; } = "";
+            public string type { get; set; } = "";
+            public double value { get; set; }
+            public string identifier { get; set; } = "";
+        }
+
+        private static object BuildMetrics(List<SensorData> sensors, MemoryStatus memory)
+        {
+            bool IsCpu(SensorData s) =>
+                s.hardwareType.Equals("Cpu", StringComparison.OrdinalIgnoreCase);
+
+            bool IsGpu(SensorData s) =>
+                s.hardwareType.StartsWith("Gpu", StringComparison.OrdinalIgnoreCase);
+
+            double? Average(IEnumerable<SensorData> values)
+            {
+                var list = values.ToList();
+                return list.Count == 0 ? (double?)null : Math.Round(list.Average(x => x.value), 1);
+            }
+
+            double? Best(IEnumerable<SensorData> values, params string[] preferredNames)
+            {
+                var list = values.ToList();
+                foreach (string preferred in preferredNames)
+                {
+                    var match = list.FirstOrDefault(x =>
+                        x.name.IndexOf(preferred, StringComparison.OrdinalIgnoreCase) >= 0);
+                    if (match != null)
+                        return Math.Round(match.value, 1);
+                }
+
+                return list.Count == 0 ? (double?)null : Math.Round(list.Max(x => x.value), 1);
+            }
+
+            var cpu = sensors.Where(IsCpu).ToList();
+            var gpu = sensors.Where(IsGpu).ToList();
+
+            var cpuLoads = cpu.Where(x => x.type == "Load").ToList();
+            var gpuLoads = gpu.Where(x => x.type == "Load").ToList();
+
+            double? cpuLoad = Best(cpuLoads, "Total", "CPU");
+            if (cpuLoad == null)
+                cpuLoad = Average(cpuLoads);
+
+            double? gpuLoad = Best(gpuLoads, "D3D", "Core", "GPU");
+            if (gpuLoad == null)
+                gpuLoad = Average(gpuLoads);
+
+            double? cpuTemp = Best(cpu.Where(x => x.type == "Temperature"), "Package", "Tctl", "Die");
+            double? gpuTemp = Best(gpu.Where(x => x.type == "Temperature"), "Core", "GPU");
+
+            double? cpuClock = Best(cpu.Where(x => x.type == "Clock"), "Core");
+            double? gpuClock = Best(gpu.Where(x => x.type == "Clock"), "Core", "GPU");
+
+            double? cpuPower = Best(cpu.Where(x => x.type == "Power"), "Package", "CPU");
+            double? gpuPower = Best(gpu.Where(x => x.type == "Power"), "Total", "GPU");
+
+            double? fanRpm = Best(sensors.Where(x => x.type == "Fan"), "CPU", "System");
+
+            var gpuMemory = gpu.Where(x =>
+                (x.type == "Data" || x.type == "SmallData") &&
+                x.name.IndexOf("memory", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+
+            double? vramUsed = Best(gpuMemory.Where(x =>
+                x.name.IndexOf("used", StringComparison.OrdinalIgnoreCase) >= 0), "Used");
+            double? vramTotal = Best(gpuMemory.Where(x =>
+                x.name.IndexOf("total", StringComparison.OrdinalIgnoreCase) >= 0), "Total");
+
+            return new
+            {
+                cpuUsagePercent = cpuLoad,
+                gpuUsagePercent = gpuLoad,
+                cpuTempC = cpuTemp,
+                gpuTempC = gpuTemp,
+                cpuClockMhz = cpuClock,
+                gpuClockMhz = gpuClock,
+                ramUsedMb = memory.UsedPhysicalMb,
+                ramTotalMb = memory.TotalPhysicalMb,
+                vramUsedGb = vramUsed,
+                vramTotalGb = vramTotal,
+                cpuPowerW = cpuPower,
+                gpuPowerW = gpuPower,
+                fanRpm = fanRpm
+            };
         }
 
         private sealed class MemoryStatus

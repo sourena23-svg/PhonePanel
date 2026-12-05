@@ -13,6 +13,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -29,6 +30,8 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -59,6 +62,9 @@ public class MainActivity extends Activity {
     private LinearLayout processStrip;
     private LinearLayout hardwareList;
     private LinearLayout shortcutsList;
+    private JSONArray availableShortcuts = new JSONArray();
+    private final Set<String> selectedShortcutIds = new HashSet<String>();
+    private JSONObject shortcutAliases = new JSONObject();
 
     private final Handler handler = new Handler();
     private boolean polling = false;
@@ -152,7 +158,7 @@ public class MainActivity extends Activity {
         nav.setBackgroundColor(Color.rgb(16, 22, 32));
         nav.setPadding(dp(4), dp(3), dp(4), dp(3));
 
-        String[] names = {"Home", "Hardware", "Shortcuts", "Controls"};
+        String[] names = {"⌂  Home", "▦  Hardware", "⚡  Shortcuts", "☷  Controls"};
 
         for (int i = 0; i < names.length; i++) {
             final int index = i;
@@ -184,10 +190,8 @@ public class MainActivity extends Activity {
         else
             controlsPage();
 
-        if (tab == 0)
+        if (tab == 0 || tab == 1)
             refreshData();
-        else if (tab == 1)
-            loadHardware();
         else if (tab == 2)
             loadShortcuts();
     }
@@ -325,70 +329,129 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------
 
     private void hardwarePage() {
-        heading("HARDWARE MONITOR", "Live sensors from Windows");
-
+        heading("HARDWARE", "Live overview · actual values from Windows");
         hardwareList = new LinearLayout(this);
         hardwareList.setOrientation(LinearLayout.VERTICAL);
         content.addView(hardwareList);
-
-        addInfoCard("Loading hardware", "Waiting for the Windows sensor response...");
+        addInfoCard("Waiting for telemetry", "Values appear when the Windows companion responds.");
     }
 
-    private void loadHardware() {
-        if (hardwareList == null)
+    private void renderHardware(JSONObject result) {
+        if (hardwareList == null || currentTab != 1)
             return;
 
-        apiGet("/api/status", new ApiCallback() {
-            @Override
-            public void success(JSONObject result) {
-                if (currentTab != 1 || hardwareList == null)
-                    return;
+        hardwareList.removeAllViews();
+        JSONObject m = result.optJSONObject("metrics");
+        JSONObject memory = result.optJSONObject("memory");
 
-                hardwareList.removeAllViews();
+        String cpuTemp = metric(m, "cpuTempC", " °C");
+        String gpuTemp = metric(m, "gpuTempC", " °C");
+        String cpuUse = metric(m, "cpuUsagePercent", "%");
+        String gpuUse = metric(m, "gpuUsagePercent", "%");
+        String cpuClock = metric(m, "cpuClockMhz", " MHz");
+        String gpuClock = metric(m, "gpuClockMhz", " MHz");
 
-                JSONObject memory = result.optJSONObject("memory");
+        double ramUsed = memory == null ? 0 : memory.optDouble("usedMb", 0);
+        double ramTotal = memory == null ? 0 : memory.optDouble("totalMb", 0);
+        String ramText = ramTotal > 0
+                ? format(ramUsed / 1024.0) + " / " + format(ramTotal / 1024.0) + " GB"
+                : "-- / -- GB";
 
-                if (memory != null) {
-                    addInfoCard(
-                            "SYSTEM RAM",
-                            format(memory.optDouble("usedMb", 0)) +
-                                    " MB used / " +
-                                    format(memory.optDouble("totalMb", 0)) +
-                                    " MB total · " +
-                                    format(memory.optDouble("usagePercent", 0)) +
-                                    "%");
-                }
+        String vramUsed = metric(m, "vramUsedGb", " GB");
+        String vramTotal = metric(m, "vramTotalGb", " GB");
+        String vramText = (vramUsed.equals("--") || vramTotal.equals("--"))
+                ? "-- / -- GB" : vramUsed + " / " + vramTotal;
 
-                JSONArray sensors = result.optJSONArray("sensors");
+        LinearLayout row1 = hardwareRow();
+        row1.addView(hardwareMetric("CPU TEMP", cpuTemp, "Usage: " + cpuUse + "   Clock: " + cpuClock, ACCENT), hardwareWeight());
+        row1.addView(hardwareMetric("GPU TEMP", gpuTemp, "Usage: " + gpuUse + "   Clock: " + gpuClock, BLUE), hardwareWeight());
+        hardwareList.addView(row1);
 
-                if (sensors == null || sensors.length() == 0) {
-                    addInfoCard(
-                            "Sensors",
-                            "No sensor values are currently exposed by the PC hardware or drivers.");
-                    return;
-                }
+        LinearLayout row2 = hardwareRow();
+        row2.addView(hardwareMetric("RAM", ramText, "Used / Total", PURPLE), hardwareWeight());
+        row2.addView(hardwareMetric("VRAM", vramText, "Used / Total", ORANGE), hardwareWeight());
+        hardwareList.addView(row2);
 
-                for (int i = 0; i < sensors.length(); i++) {
-                    JSONObject s = sensors.optJSONObject(i);
-                    if (s == null)
-                        continue;
+        LinearLayout stats = new LinearLayout(this);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        stats.setGravity(Gravity.CENTER_VERTICAL);
+        stats.setPadding(dp(8), dp(10), dp(8), dp(10));
+        stats.setBackgroundDrawable(round(PANEL, 12));
 
-                    String title = s.optString("hardware", "Hardware") +
-                            " · " + s.optString("name", "Sensor");
+        stats.addView(smallHardwareMetric("CPU POWER", metric(m, "cpuPowerW", " W")), hardwareWeight());
+        stats.addView(smallHardwareMetric("GPU POWER", metric(m, "gpuPowerW", " W")), hardwareWeight());
+        stats.addView(smallHardwareMetric("FAN SPEED", metric(m, "fanRpm", " RPM")), hardwareWeight());
 
-                    String value = format(s.optDouble("value", 0)) +
-                            " " + s.optString("type", "");
+        long uptime = result.optLong("uptimeSeconds", 0);
+        stats.addView(smallHardwareMetric("UPTIME", uptime > 0 ? formatUptime(uptime) : "--"), hardwareWeight());
+        LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(-1, -2);
+        statsLp.topMargin = dp(5);
+        hardwareList.addView(stats, statsLp);
 
-                    addInfoCard(title, value);
-                }
-            }
+        TextView note = text(
+                "Only values reported by Windows and supported hardware sensors are shown. Unsupported readings stay blank.",
+                10, MUTED, false);
+        note.setPadding(dp(3), dp(8), dp(3), dp(4));
+        hardwareList.addView(note);
+    }
 
-            @Override
-            public void failure(String message) {
-                if (currentTab == 1)
-                    addInfoCard("Hardware unavailable", message);
-            }
-        });
+    private LinearLayout hardwareRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        return row;
+    }
+
+    private LinearLayout.LayoutParams hardwareWeight() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+        return lp;
+    }
+
+    private LinearLayout hardwareMetric(String title, String value, String detail, int color) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12), dp(10), dp(8), dp(10));
+        card.setBackgroundDrawable(round(PANEL, 13));
+        card.addView(text(title, 12, color, true));
+        TextView v = text(value, 25, TEXT, true);
+        v.setPadding(0, dp(5), 0, dp(4));
+        card.addView(v);
+        card.addView(text(detail, 10, MUTED, false));
+        return card;
+    }
+
+    private TextView smallHardwareMetric(String title, String value) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView t = text(title, 9, MUTED, true);
+        TextView v = text(value, 13, TEXT, true);
+        box.addView(t);
+        box.addView(v);
+        // The wrapper is returned as a TextView-compatible container is not possible;
+        // use a compact two-line TextView instead.
+        TextView result = text(title + "\n" + value, 10, TEXT, true);
+        result.setGravity(Gravity.CENTER_VERTICAL);
+        return result;
+    }
+
+    private String metric(JSONObject metrics, String key, String suffix) {
+        if (metrics == null || !metrics.has(key) || metrics.isNull(key))
+            return "--";
+        double value = metrics.optDouble(key, Double.NaN);
+        if (Double.isNaN(value) || Double.isInfinite(value))
+            return "--";
+        return format(value) + suffix;
+    }
+
+    private String formatUptime(long seconds) {
+        long days = seconds / 86400;
+        long hours = (seconds % 86400) / 3600;
+        long minutes = (seconds % 3600) / 60;
+        if (days > 0)
+            return days + "d " + hours + "h";
+        if (hours > 0)
+            return hours + "h " + minutes + "m";
+        return minutes + "m";
     }
 
     // ---------------------------------------------------------
@@ -396,13 +459,21 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------
 
     private void shortcutsPage() {
-        heading("SHORTCUTS", "Launch PC applications remotely");
+        heading("SHORTCUTS", "Choose only the PC apps you want here");
 
-        shortcutsList = new LinearLayout(this);
-        shortcutsList.setOrientation(LinearLayout.VERTICAL);
-        content.addView(shortcutsList);
+        Button manage = actionButton("✚  MANAGE SHORTCUTS", BLUE);
+        content.addView(manage);
+        manage.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (availableShortcuts.length() == 0)
+                    loadShortcuts();
+                else
+                    showShortcutManager();
+            }
+        });
 
-        Button reload = actionButton("REFRESH SHORTCUTS", BLUE);
+        Button reload = actionButton("↻  REFRESH WINDOWS APP LIST", PANEL2);
         content.addView(reload);
         reload.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -411,6 +482,9 @@ public class MainActivity extends Activity {
             }
         });
 
+        shortcutsList = new LinearLayout(this);
+        shortcutsList.setOrientation(LinearLayout.VERTICAL);
+        content.addView(shortcutsList);
         loadShortcuts();
     }
 
@@ -424,61 +498,21 @@ public class MainActivity extends Activity {
                 if (currentTab != 2 || shortcutsList == null)
                     return;
 
-                shortcutsList.removeAllViews();
-
-                JSONArray array = result.optJSONArray("result");
-
-                // The Windows API returns a JSON array at the root.
-                // If wrapped by a JSON object, also accept "items".
+                JSONArray array = result.optJSONArray("items");
                 if (array == null)
-                    array = result.optJSONArray("items");
+                    array = result.optJSONArray("result");
 
                 if (array == null) {
-                    addInfoCard("Shortcuts", "No shortcut list was returned.");
+                    addInfoCard("Shortcuts", "Windows did not return an app list.");
                     return;
                 }
 
-                for (int i = 0; i < array.length(); i++) {
-                    final JSONObject shortcut = array.optJSONObject(i);
-                    if (shortcut == null)
-                        continue;
+                availableShortcuts = array;
+                loadShortcutPreferences();
+                renderSelectedShortcuts();
 
-                    final String id = shortcut.optString("id", "");
-                    String name = shortcut.optString("name", "Application");
-
-                    Button launch = actionButton("OPEN  " + name, PANEL2);
-                    shortcutsList.addView(launch);
-
-                    launch.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            try {
-                                JSONObject body = new JSONObject();
-                                body.put("id", id);
-
-                                apiPost("/api/launch", body, new ApiCallback() {
-                                    @Override
-                                    public void success(JSONObject response) {
-                                        Toast.makeText(
-                                                MainActivity.this,
-                                                "Launch command sent",
-                                                Toast.LENGTH_SHORT).show();
-                                    }
-
-                                    @Override
-                                    public void failure(String message) {
-                                        toast(message);
-                                    }
-                                });
-                            } catch (Exception ex) {
-                                toast(ex.getMessage());
-                            }
-                        }
-                    });
-                }
-
-                if (array.length() == 0)
-                    addInfoCard("No shortcuts", "No Windows shortcuts were found.");
+                if (selectedShortcutIds.size() == 0)
+                    addInfoCard("No shortcuts selected", "Tap MANAGE SHORTCUTS to choose the apps you want.");
             }
 
             @Override
@@ -487,6 +521,199 @@ public class MainActivity extends Activity {
                     addInfoCard("Cannot load shortcuts", message);
             }
         });
+    }
+
+    private void loadShortcutPreferences() {
+        selectedShortcutIds.clear();
+        String saved = prefs.getString("selected_shortcuts", "");
+        if (saved.length() > 0) {
+            String[] ids = saved.split("\\n");
+            for (String id : ids)
+                if (id.trim().length() > 0)
+                    selectedShortcutIds.add(id.trim());
+        }
+
+        try {
+            shortcutAliases = new JSONObject(prefs.getString("shortcut_aliases", "{}"));
+        } catch (Exception ex) {
+            shortcutAliases = new JSONObject();
+        }
+    }
+
+    private void saveShortcutPreferences() {
+        StringBuilder ids = new StringBuilder();
+        for (String id : selectedShortcutIds) {
+            if (ids.length() > 0)
+                ids.append('\n');
+            ids.append(id);
+        }
+        prefs.edit()
+                .putString("selected_shortcuts", ids.toString())
+                .putString("shortcut_aliases", shortcutAliases.toString())
+                .commit();
+    }
+
+    private String shortcutLabel(JSONObject shortcut) {
+        String id = shortcut.optString("id", "");
+        String alias = shortcutAliases.optString(id, "");
+        return alias.length() == 0 ? shortcut.optString("name", "Application") : alias;
+    }
+
+    private void renderSelectedShortcuts() {
+        if (shortcutsList == null)
+            return;
+        shortcutsList.removeAllViews();
+
+        for (int i = 0; i < availableShortcuts.length(); i++) {
+            final JSONObject shortcut = availableShortcuts.optJSONObject(i);
+            if (shortcut == null)
+                continue;
+
+            final String id = shortcut.optString("id", "");
+            if (!selectedShortcutIds.contains(id))
+                continue;
+
+            final String label = shortcutLabel(shortcut);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+
+            Button launch = actionButton("▶  " + label, PANEL2);
+            row.addView(launch, new LinearLayout.LayoutParams(0, dp(42), 1));
+            launch.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    try {
+                        JSONObject body = new JSONObject();
+                        body.put("id", id);
+                        apiPost("/api/launch", body, new ApiCallback() {
+                            @Override
+                            public void success(JSONObject response) {
+                                toast(response.optBoolean("success", true)
+                                        ? "Launch command sent" : "Windows rejected the launch");
+                            }
+
+                            @Override
+                            public void failure(String message) {
+                                toast(message);
+                            }
+                        });
+                    } catch (Exception ex) {
+                        toast(ex.getMessage());
+                    }
+                }
+            });
+
+            Button edit = smallButton("✎");
+            row.addView(edit, new LinearLayout.LayoutParams(dp(48), dp(42)));
+            edit.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    editShortcutLabel(id, shortcut.optString("name", "Application"));
+                }
+            });
+
+            shortcutsList.addView(row);
+        }
+    }
+
+    private void showShortcutManager() {
+        final Set<String> temporary = new HashSet<String>(selectedShortcutIds);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(12), dp(6), dp(12), dp(6));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.addView(list);
+
+        for (int i = 0; i < availableShortcuts.length(); i++) {
+            final JSONObject shortcut = availableShortcuts.optJSONObject(i);
+            if (shortcut == null)
+                continue;
+
+            final String id = shortcut.optString("id", "");
+            final String originalName = shortcut.optString("name", "Application");
+
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+
+            CheckBox check = new CheckBox(this);
+            check.setText(shortcutLabel(shortcut));
+            check.setTextColor(TEXT);
+            check.setTextSize(12);
+            check.setChecked(temporary.contains(id));
+            line.addView(check, new LinearLayout.LayoutParams(0, dp(46), 1));
+
+            check.setOnCheckedChangeListener((buttonView, checked) -> {
+                if (checked)
+                    temporary.add(id);
+                else
+                    temporary.remove(id);
+            });
+
+            Button rename = smallButton("✎");
+            line.addView(rename, new LinearLayout.LayoutParams(dp(48), dp(40)));
+            rename.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    editShortcutLabel(id, originalName);
+                    check.setText(shortcutLabel(shortcut));
+                }
+            });
+
+            list.addView(line);
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Select your shortcuts")
+                .setView(scroll)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dialog.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(android.content.DialogInterface d) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        selectedShortcutIds.clear();
+                        selectedShortcutIds.addAll(temporary);
+                        saveShortcutPreferences();
+                        dialog.dismiss();
+                        renderSelectedShortcuts();
+                        if (selectedShortcutIds.size() == 0)
+                            addInfoCard("No shortcuts selected", "Use MANAGE SHORTCUTS whenever you want to add apps.");
+                    }
+                });
+            }
+        });
+        dialog.show();
+    }
+
+    private void editShortcutLabel(final String id, String currentName) {
+        final EditText edit = input("Shortcut display name", shortcutAliases.optString(id, currentName),
+                InputType.TYPE_CLASS_TEXT);
+        new AlertDialog.Builder(this)
+                .setTitle("Edit shortcut name")
+                .setView(edit)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    String value = edit.getText().toString().trim();
+                    try {
+                        if (value.length() == 0)
+                            shortcutAliases.remove(id);
+                        else
+                            shortcutAliases.put(id, value);
+                        saveShortcutPreferences();
+                        renderSelectedShortcuts();
+                    } catch (Exception ex) {
+                        toast(ex.getMessage());
+                    }
+                })
+                .show();
     }
 
     // ---------------------------------------------------------
@@ -646,12 +873,12 @@ public class MainActivity extends Activity {
                     return;
 
                 if (cpuValue != null) {
-                    JSONArray sensors = result.optJSONArray("sensors");
-                    double cpu = findSensor(sensors, "Load", "CPU");
-                    double gpu = findSensor(sensors, "Load", "GPU");
+                    JSONObject metrics = result.optJSONObject("metrics");
+                    String cpu = metric(metrics, "cpuUsagePercent", "%");
+                    String gpu = metric(metrics, "gpuUsagePercent", "%");
 
-                    cpuValue.setText(cpu < 0 ? "--" : format(cpu) + "%");
-                    gpuValue.setText(gpu < 0 ? "--" : format(gpu) + "%");
+                    cpuValue.setText(cpu);
+                    gpuValue.setText(gpu);
                 }
 
                 if (ramValue != null) {
@@ -666,33 +893,9 @@ public class MainActivity extends Activity {
                     updateProcesses(processes);
 
                 if (currentTab == 1)
-                    loadHardware();
-                else if (currentTab == 2)
-                    loadShortcuts();
+                    renderHardware(result);
             }
         }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
-    }
-
-    private double findSensor(JSONArray sensors, String type, String hardwareName) {
-        if (sensors == null)
-            return -1;
-
-        for (int i = 0; i < sensors.length(); i++) {
-            JSONObject s = sensors.optJSONObject(i);
-            if (s == null)
-                continue;
-
-            String sensorType = s.optString("type", "");
-            String hardware = s.optString("hardware", "");
-
-            if (sensorType.equalsIgnoreCase(type) &&
-                    hardware.toLowerCase().contains(
-                            hardwareName.toLowerCase())) {
-                return s.optDouble("value", -1);
-            }
-        }
-
-        return -1;
     }
 
     private void setConnection(boolean connected) {
@@ -1056,6 +1259,7 @@ public class MainActivity extends Activity {
 
     private TextView text(String value, int size, int color, boolean bold) {
         TextView t = new TextView(this);
+        t.setTypeface(Typeface.create("serif", bold ? Typeface.BOLD : Typeface.NORMAL));
         t.setText(value);
         t.setTextSize(size);
         t.setTextColor(color);
