@@ -1,19 +1,21 @@
-# PhonePanel (Android compatibility test)
+# PhonePanel — English UI Preview
 
-This is a small Android test app intended to check whether the Huawei U8825D / Android 4.0.4 can install and run a basic PhonePanel interface.
+PhonePanel is a lightweight Android companion interface for a Windows PC. This refresh introduces a premium dark theme, English-only labels, bottom navigation, and a custom launcher icon.
 
-## Build
-GitHub Actions builds a debug APK automatically after files are pushed to the `main` branch. It can also be started manually from the Actions tab using **Build PhonePanel APK**.
-
-The APK artifact is named `PhonePanel-debug-apk`.
-
-## Compatibility
-- minSdk: 15 (Android 4.0.3+)
-- targetSdk: 19
-- Java source compatibility: 8
+## Android compatibility
+- Minimum Android version: 4.0.3 (API 15)
+- Tested UI baseline: Huawei U8825D / Android 4.0.4
+- Native Android Java views; no AndroidX, Compose, or third-party runtime libraries
+- Compile SDK: 33
 - Android Gradle Plugin: 7.4.2
 - Gradle: 7.5.1
-- JDK: 11
+- GitHub Actions build JDK: 17
 
-## Important scope
-This is a compatibility-test app, not the finished PC companion. It displays a basic Persian UI, saves connection settings locally, and tests basic controls. It does not yet connect to a Windows server or display live hardware metrics.
+## Build
+Push the project to the `main` branch or run **Build PhonePanel APK** manually from GitHub Actions. Download the `PhonePanel-debug-apk` artifact.
+
+## Current scope
+This is the redesigned Android UI foundation. It includes Home, Hardware, Shortcuts, and Controls pages, plus saved PC connection settings. Hardware values are intentionally shown as placeholders until the Windows companion/server is implemented. Shortcuts and remote controls are UI placeholders and do not yet execute PC actions.
+
+## Important
+The app currently does not connect to a Windows server or provide live hardware metrics. The next development phase is the Windows companion and the local-network API.
