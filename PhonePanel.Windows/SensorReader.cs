@@ -26,7 +26,8 @@ internal static class SensorReader
                 {
                     if (sensor.Value is not float value) continue;
                     if (sensor.SensorType is not (SensorType.Temperature or SensorType.Load or
-                        SensorType.Clock or SensorType.Fan or SensorType.Power)) continue;
+                        SensorType.Clock or SensorType.Fan or SensorType.Power or
+                        SensorType.Data or SensorType.SmallData)) continue;
 
                     sensors.Add(new
                     {
@@ -34,7 +35,7 @@ internal static class SensorReader
                         hardwareType = hardware.HardwareType.ToString(),
                         name = sensor.Name,
                         type = sensor.SensorType.ToString(),
-                        value = Math.Round(value, 1),
+                        value = Math.Round(value, 2),
                         unit = sensor.SensorType switch
                         {
                             SensorType.Temperature => "°C",
@@ -42,6 +43,8 @@ internal static class SensorReader
                             SensorType.Clock => "MHz",
                             SensorType.Fan => "RPM",
                             SensorType.Power => "W",
+                            SensorType.Data => "GB",
+                            SensorType.SmallData => "MB",
                             _ => ""
                         }
                     });
@@ -52,6 +55,7 @@ internal static class SensorReader
             {
                 timestamp = DateTimeOffset.Now,
                 computer = Environment.MachineName,
+                uptimeSeconds = Environment.TickCount64 / 1000,
                 sensors,
                 note = sensors.Count == 0
                     ? "No supported sensor values were exposed by hardware/driver."
