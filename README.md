@@ -111,6 +111,20 @@ Pairing and remote controls were exercised in this environment.
 
 Hardware sensor availability may vary between PCs and graphics cards. Some readings may not be available on every system.
 
+## Screenshots
+
+### Android Application
+
+![Home](docs/images/Home.jpg)
+
+![Hardware](docs/images/Hardware.jpg)
+
+![Shortcuts](docs/images/Shortcuts.jpg)
+
+### Windows Companion
+
+![Windows Companion](docs/images/PC%20screen.jpg)
+
 ## Open Source
 
 PhonePanel is intended to be an open-source project. See the repository's `LICENSE` file for the applicable terms.
