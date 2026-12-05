@@ -8,6 +8,10 @@ import android.os.Handler;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.content.SharedPreferences;
 import android.text.InputType;
 import android.view.Gravity;
@@ -52,6 +56,9 @@ public class MainActivity extends Activity {
     private LinearLayout root;
     private LinearLayout content;
     private LinearLayout nav;
+      private final LinearLayout[] navItems = new LinearLayout[4];
+      private final IconView[] navIcons = new IconView[4];
+      private final TextView[] navLabels = new TextView[4];
 
     private TextView connectionLabel;
     private TextView cpuValue;
@@ -130,8 +137,8 @@ public class MainActivity extends Activity {
         connectionLabel = text("● OFFLINE", 10, ORANGE, true);
         header.addView(connectionLabel);
 
-        Button settings = smallButton("⚙");
-        header.addView(settings);
+        IconView settings = new IconView(this, "GEAR", ACCENT, dp(22));
+        header.addView(settings, new LinearLayout.LayoutParams(dp(30), dp(30)));
         settings.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -158,20 +165,36 @@ public class MainActivity extends Activity {
         nav.setBackgroundColor(Color.rgb(16, 22, 32));
         nav.setPadding(dp(4), dp(3), dp(4), dp(3));
 
-        String[] names = {"⌂  Home", "▦  Hardware", "⚡  Shortcuts", "☷  Controls"};
+            String[] labels = {"Home", "Hardware", "Shortcuts", "Controls"};
+            String[] icons = {"HOME", "CHIP", "BOLT", "SLIDERS"};
 
-        for (int i = 0; i < names.length; i++) {
-            final int index = i;
-            Button b = smallButton(names[i]);
-            nav.addView(b, new LinearLayout.LayoutParams(0, dp(39), 1));
+            for (int i = 0; i < labels.length; i++) {
+                final int index = i;
 
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    showTab(index);
-                }
-            });
-        }
+                LinearLayout item = new LinearLayout(this);
+                item.setOrientation(LinearLayout.VERTICAL);
+                item.setGravity(Gravity.CENTER);
+                item.setPadding(dp(2), dp(3), dp(2), dp(3));
+
+                IconView icon = new IconView(this, icons[i], MUTED, dp(21));
+                TextView label = text(labels[i], 9, MUTED, true);
+
+                item.addView(icon, new LinearLayout.LayoutParams(dp(25), dp(23)));
+                item.addView(label);
+
+                navItems[i] = item;
+                navIcons[i] = icon;
+                navLabels[i] = label;
+
+                nav.addView(item, new LinearLayout.LayoutParams(0, dp(45), 1));
+
+                item.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                       showTab(index);
+                    }
+               });
+           }
 
         root.addView(nav);
         setContentView(root);
@@ -194,6 +217,15 @@ public class MainActivity extends Activity {
             refreshData();
         else if (tab == 2)
             loadShortcuts();
+        for (int i = 0; i < navItems.length; i++) {
+            int color = (i == tab) ? ACCENT : MUTED;
+
+            if (navIcons[i] != null)
+                navIcons[i].setIconColor(color);
+
+            if (navLabels[i] != null)
+                navLabels[i].setTextColor(color);
+        }
     }
 
     // ---------------------------------------------------------
@@ -1323,10 +1355,101 @@ public class MainActivity extends Activity {
         return String.format(java.util.Locale.US, "%.1f", value);
     }
 
-    private void toast(String message) {
+    
+       private void toast(String message) {
         Toast.makeText(
                 MainActivity.this,
                 message == null ? "Unknown error" : message,
                 Toast.LENGTH_LONG).show();
+    }
+
+    // Draws simple icons compatible with older Android versions.
+    private class IconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String type;
+        private int iconColor;
+        private final int iconSize;
+
+        public IconView(Activity context, String type, int color, int size) {
+            super(context);
+            this.type = type;
+            this.iconColor = color;
+            this.iconSize = size;
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        }
+
+        public void setIconColor(int color) {
+            iconColor = color;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float s = dp(1) * 0.8f;
+
+            canvas.save();
+            canvas.translate(cx, cy);
+            canvas.scale(s, s);
+
+            paint.setColor(iconColor);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.2f);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+
+            if ("HOME".equals(type)) {
+                Path p = new Path();
+                p.moveTo(-10, 0);
+                p.lineTo(0, -10);
+                p.lineTo(10, 0);
+                canvas.drawPath(p, paint);
+                canvas.drawRect(-7, 0, 7, 10, paint);
+                canvas.drawRect(-2, 4, 2, 10, paint);
+            } else if ("CHIP".equals(type)) {
+                canvas.drawRoundRect(
+                        new RectF(-7, -7, 7, 7), 2, 2, paint);
+                for (int i = -5; i <= 5; i += 5) {
+                    canvas.drawLine(i, -11, i, -7, paint);
+                    canvas.drawLine(i, 7, i, 11, paint);
+                    canvas.drawLine(-11, i, -7, i, paint);
+                    canvas.drawLine(7, i, 11, i, paint);
+                }
+            } else if ("BOLT".equals(type)) {
+                Path p = new Path();
+                p.moveTo(2, -12);
+                p.lineTo(-7, 1);
+                p.lineTo(-1, 1);
+                p.lineTo(-3, 12);
+                p.lineTo(8, -3);
+                p.lineTo(2, -3);
+                p.close();
+                canvas.drawPath(p, paint);
+            } else if ("SLIDERS".equals(type)) {
+                canvas.drawLine(-10, -7, 10, -7, paint);
+                canvas.drawLine(-10, 0, 10, 0, paint);
+                canvas.drawLine(-10, 7, 10, 7, paint);
+
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(-3, -7, 2.5f, paint);
+                canvas.drawCircle(5, 0, 2.5f, paint);
+                canvas.drawCircle(-5, 7, 2.5f, paint);
+            } else if ("GEAR".equals(type)) {
+                canvas.drawCircle(0, 0, 7, paint);
+                canvas.drawCircle(0, 0, 2.5f, paint);
+
+                for (int i = 0; i < 8; i++) {
+                    canvas.save();
+                    canvas.rotate(i * 45);
+                    canvas.drawLine(0, -7, 0, -11, paint);
+                    canvas.restore();
+                }
+            }
+
+            canvas.restore();
+        }
     }
 }
