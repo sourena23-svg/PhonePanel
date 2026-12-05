@@ -12,6 +12,9 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
+import android.util.Base64;
 import android.content.SharedPreferences;
 import android.text.InputType;
 import android.view.Gravity;
@@ -72,6 +75,7 @@ public class MainActivity extends Activity {
     private JSONArray availableShortcuts = new JSONArray();
     private final Set<String> selectedShortcutIds = new HashSet<String>();
     private JSONObject shortcutAliases = new JSONObject();
+    private boolean shortcutsLoading = false;
 
     private final Handler handler = new Handler();
     private boolean polling = false;
@@ -407,12 +411,14 @@ public class MainActivity extends Activity {
         LinearLayout stats = new LinearLayout(this);
         stats.setOrientation(LinearLayout.HORIZONTAL);
         stats.setGravity(Gravity.CENTER_VERTICAL);
-        stats.setPadding(dp(8), dp(10), dp(8), dp(10));
-        stats.setBackgroundDrawable(round(PANEL, 12));
+        stats.setPadding(dp(4), dp(6), dp(4), dp(6));
+        stats.setBackgroundDrawable(round(PANEL, 10));
 
-        stats.addView(smallHardwareMetric("CPU POWER", metric(m, "cpuPowerW", " W")), hardwareWeight());
-        stats.addView(smallHardwareMetric("GPU POWER", metric(m, "gpuPowerW", " W")), hardwareWeight());
-        stats.addView(smallHardwareMetric("FAN SPEED", metric(m, "fanRpm", " RPM")), hardwareWeight());
+        stats.addView(smallHardwareMetric("CPU PWR", metric(m, "cpuPowerW", "W")), hardwareWeight());
+        stats.addView(smallHardwareMetric("GPU PWR", metric(m, "gpuPowerW", "W")), hardwareWeight());
+        stats.addView(smallHardwareMetric("FAN", metric(m, "fanRpm", "RPM")), hardwareWeight());
+        stats.addView(smallHardwareMetric("GPU FAN", metric(m, "gpuFanRpm", "RPM")), hardwareWeight());
+        stats.addView(smallHardwareMetric("FPS", metric(m, "fps", "")), hardwareWeight());
 
         long uptime = result.optLong("uptimeSeconds", 0);
         stats.addView(smallHardwareMetric("UPTIME", uptime > 0 ? formatUptime(uptime) : "--"), hardwareWeight());
@@ -442,28 +448,32 @@ public class MainActivity extends Activity {
     private LinearLayout hardwareMetric(String title, String value, String detail, int color) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(12), dp(10), dp(8), dp(10));
-        card.setBackgroundDrawable(round(PANEL, 13));
-        card.addView(text(title, 12, color, true));
-        TextView v = text(value, 25, TEXT, true);
-        v.setPadding(0, dp(5), 0, dp(4));
+        card.setPadding(dp(7), dp(6), dp(6), dp(6));
+        card.setBackgroundDrawable(round(PANEL, 11));
+        card.addView(text(title, 10, color, true));
+        TextView v = text(value, 19, TEXT, true);
+        v.setPadding(0, dp(2), 0, dp(1));
         card.addView(v);
-        card.addView(text(detail, 10, MUTED, false));
+        card.addView(text(detail, 8, MUTED, false));
         return card;
     }
 
-    private TextView smallHardwareMetric(String title, String value) {
+    private LinearLayout smallHardwareMetric(String title, String value) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        TextView t = text(title, 9, MUTED, true);
-        TextView v = text(value, 13, TEXT, true);
-        box.addView(t);
-        box.addView(v);
-        // The wrapper is returned as a TextView-compatible container is not possible;
-        // use a compact two-line TextView instead.
-        TextView result = text(title + "\n" + value, 10, TEXT, true);
-        result.setGravity(Gravity.CENTER_VERTICAL);
-        return result;
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(1), 0, dp(1), 0);
+
+        TextView t = text(title, 7, MUTED, true);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        box.addView(t, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView v = text(value, 8, TEXT, true);
+        v.setGravity(Gravity.CENTER);
+        v.setSingleLine(true);
+        box.addView(v, new LinearLayout.LayoutParams(-1, -2));
+        return box;
     }
 
     private String metric(JSONObject metrics, String key, String suffix) {
@@ -510,6 +520,16 @@ public class MainActivity extends Activity {
         reload.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (shortcutsLoading) {
+                    toast("The app list is already refreshing");
+                    return;
+                }
+                availableShortcuts = new JSONArray();
+                selectedShortcutIds.clear();
+                if (shortcutsList != null) {
+                    shortcutsList.removeAllViews();
+                    shortcutsList.addView(text("Refreshing Windows app list…", 10, MUTED, false));
+                }
                 loadShortcuts();
             }
         });
@@ -517,16 +537,22 @@ public class MainActivity extends Activity {
         shortcutsList = new LinearLayout(this);
         shortcutsList.setOrientation(LinearLayout.VERTICAL);
         content.addView(shortcutsList);
-        loadShortcuts();
+        // showTab() performs the initial fetch; keeping it here as well caused
+        // two concurrent catalog refreshes and could invalidate shortcut IDs.
     }
 
     private void loadShortcuts() {
-        if (shortcutsList == null)
+        if (shortcutsList == null || shortcutsLoading)
             return;
+
+        shortcutsLoading = true;
+        shortcutsList.removeAllViews();
+        shortcutsList.addView(text("Loading Windows applications…", 10, MUTED, false));
 
         apiGet("/api/shortcuts", new ApiCallback() {
             @Override
             public void success(JSONObject result) {
+                shortcutsLoading = false;
                 if (currentTab != 2 || shortcutsList == null)
                     return;
 
@@ -549,8 +575,11 @@ public class MainActivity extends Activity {
 
             @Override
             public void failure(String message) {
-                if (currentTab == 2)
-                    addInfoCard("Cannot load shortcuts", message);
+                shortcutsLoading = false;
+                if (currentTab == 2 && shortcutsList != null) {
+                    shortcutsList.removeAllViews();
+                    shortcutsList.addView(text("Cannot load shortcuts: " + message, 10, ORANGE, false));
+                }
             }
         });
     }
@@ -610,7 +639,23 @@ public class MainActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
 
-            Button launch = actionButton("▶  " + label, PANEL2);
+            Button launch = actionButton(label, PANEL2);
+            launch.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
+            launch.setCompoundDrawablePadding(dp(9));
+            String iconData = shortcut.optString("iconBase64", "");
+            if (iconData.length() > 0) {
+                try {
+                    byte[] iconBytes = Base64.decode(iconData, Base64.DEFAULT);
+                    android.graphics.Bitmap bitmap = BitmapFactory.decodeByteArray(iconBytes, 0, iconBytes.length);
+                    if (bitmap != null) {
+                        BitmapDrawable iconDrawable = new BitmapDrawable(getResources(), bitmap);
+                        iconDrawable.setBounds(0, 0, dp(26), dp(26));
+                        launch.setCompoundDrawables(iconDrawable, null, null, null);
+                    }
+                } catch (Exception ignored) {
+                    // Keep the shortcut usable even if its optional icon cannot be decoded.
+                }
+            }
             row.addView(launch, new LinearLayout.LayoutParams(0, dp(42), 1));
             launch.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -675,6 +720,19 @@ public class MainActivity extends Activity {
             check.setText(shortcutLabel(shortcut));
             check.setTextColor(TEXT);
             check.setTextSize(12);
+            String managerIcon = shortcut.optString("iconBase64", "");
+            if (managerIcon.length() > 0) {
+                try {
+                    byte[] iconBytes = Base64.decode(managerIcon, Base64.DEFAULT);
+                    android.graphics.Bitmap bitmap = BitmapFactory.decodeByteArray(iconBytes, 0, iconBytes.length);
+                    if (bitmap != null) {
+                        BitmapDrawable drawable = new BitmapDrawable(getResources(), bitmap);
+                        drawable.setBounds(0, 0, dp(22), dp(22));
+                        check.setCompoundDrawables(drawable, null, null, null);
+                        check.setCompoundDrawablePadding(dp(6));
+                    }
+                } catch (Exception ignored) { }
+            }
             check.setChecked(temporary.contains(id));
             line.addView(check, new LinearLayout.LayoutParams(0, dp(46), 1));
 

@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -345,58 +348,136 @@ internal sealed class LocalApiServer : IDisposable
 
 internal static class ShortcutCatalog
 {
+    private static readonly object sync = new();
     private static readonly Dictionary<string, string> entries =
         new(StringComparer.OrdinalIgnoreCase);
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct SHFILEINFO
+    {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string? szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+        public string? szTypeName;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SHGetFileInfo(
+        string path, uint fileAttributes, ref SHFILEINFO info,
+        uint fileInfoSize, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr handle);
+
+    private const uint SHGFI_ICON = 0x000000100;
+    private const uint SHGFI_LARGEICON = 0x000000000;
+
     public static object List()
     {
-        entries.Clear();
-
-        var dirs = new[]
+        lock (sync)
         {
-            Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu),
-            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
-        };
+            // Build a complete replacement catalog atomically. This prevents
+            // simultaneous refresh requests from invalidating IDs being launched.
+            var nextEntries = new Dictionary<string, string>(
+                StringComparer.OrdinalIgnoreCase);
 
-        var result = new List<object>();
-
-        foreach (var dir in dirs.Where(Directory.Exists).Distinct())
-        {
-            try
+            var dirs = new[]
             {
-                foreach (var file in Directory
-                    .EnumerateFiles(dir, "*.lnk", SearchOption.AllDirectories)
-                    .Take(500))
+                Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu),
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+            };
+
+            var result = new List<object>();
+
+            foreach (var dir in dirs.Where(Directory.Exists).Distinct())
+            {
+                try
                 {
-                    string id = Convert.ToHexString(
-                        SHA256.HashData(Encoding.UTF8.GetBytes(file)))[..16];
-
-                    if (entries.ContainsKey(id))
-                        continue;
-
-                    entries[id] = file;
-
-                    result.Add(new
+                    foreach (var file in Directory
+                        .EnumerateFiles(dir, "*.lnk", SearchOption.AllDirectories)
+                        .Take(500))
                     {
-                        id,
-                        name = Path.GetFileNameWithoutExtension(file)
-                    });
+                        string id = Convert.ToHexString(
+                            SHA256.HashData(Encoding.UTF8.GetBytes(file)))[..16];
+
+                        if (nextEntries.ContainsKey(id))
+                            continue;
+
+                        nextEntries[id] = file;
+
+                        result.Add(new
+                        {
+                            id,
+                            name = Path.GetFileNameWithoutExtension(file),
+                            iconBase64 = GetIconBase64(file)
+                        });
+                    }
+                }
+                catch
+                {
+                    // Ignore folders that Windows does not allow us to enumerate.
                 }
             }
-            catch
-            {
-                // Ignore folders that Windows does not allow us to enumerate.
-            }
-        }
 
-        return result;
+            entries.Clear();
+            foreach (var pair in nextEntries)
+                entries[pair.Key] = pair.Value;
+
+            return result;
+        }
+    }
+
+    private static string GetIconBase64(string path)
+    {
+        SHFILEINFO info = new();
+        IntPtr result = SHGetFileInfo(
+            path, 0, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(),
+            SHGFI_ICON | SHGFI_LARGEICON);
+
+        if (result == IntPtr.Zero || info.hIcon == IntPtr.Zero)
+            return "";
+
+        try
+        {
+            using Icon icon = Icon.FromHandle(info.hIcon);
+            using Bitmap source = icon.ToBitmap();
+            using Bitmap scaled = new Bitmap(32, 32);
+            using (Graphics graphics = Graphics.FromImage(scaled))
+            {
+                graphics.Clear(Color.Transparent);
+                graphics.DrawImage(source, 0, 0, 32, 32);
+            }
+
+            using MemoryStream stream = new();
+            scaled.Save(stream, ImageFormat.Png);
+            return Convert.ToBase64String(stream.ToArray());
+        }
+        catch
+        {
+            return "";
+        }
+        finally
+        {
+            DestroyIcon(info.hIcon);
+        }
     }
 
     public static bool Launch(string id)
     {
-        if (!entries.TryGetValue(id, out var path) || !File.Exists(path))
+        string? path;
+
+        lock (sync)
+        {
+            if (!entries.TryGetValue(id, out path))
+                return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             return false;
 
         Process.Start(new ProcessStartInfo(path)

@@ -304,7 +304,16 @@ namespace PhonePanel.Companion
             double? cpuPower = Best(cpu.Where(x => x.type == "Power"), "Package", "CPU");
             double? gpuPower = Best(gpu.Where(x => x.type == "Power"), "Total", "GPU");
 
-            double? fanRpm = Best(sensors.Where(x => x.type == "Fan"), "CPU", "System");
+            var fanSensors = sensors.Where(x => x.type == "Fan").ToList();
+            double? fanRpm = Best(fanSensors, "CPU", "System");
+
+            // GPU fan telemetry is only available on some cards and drivers.
+            // Prefer a fan sensor attached to GPU hardware, then a named GPU fan.
+            var gpuFanSensors = fanSensors.Where(x =>
+                IsGpu(x) ||
+                x.name.IndexOf("GPU", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                x.name.IndexOf("Graphics", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            double? gpuFanRpm = Best(gpuFanSensors, "GPU", "Graphics");
 
             var gpuMemory = gpu.Where(x =>
                 (x.type == "Data" || x.type == "SmallData") &&
@@ -329,7 +338,12 @@ namespace PhonePanel.Companion
                 vramTotalGb = vramTotal,
                 cpuPowerW = cpuPower,
                 gpuPowerW = gpuPower,
-                fanRpm = fanRpm
+                fanRpm = fanRpm,
+                gpuFanRpm = gpuFanRpm,
+
+                // LibreHardwareMonitor does not provide a general per-game FPS
+                // sensor. Keep this null rather than presenting a fabricated value.
+                fps = (double?)null
             };
         }
 
