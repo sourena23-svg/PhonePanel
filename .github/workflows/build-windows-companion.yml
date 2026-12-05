@@ -1,0 +1,30 @@
+name: Build Windows Companion
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'PhonePanel.Windows/**'
+      - '.github/workflows/build-windows-companion.yml'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish self-contained Windows app
+        run: dotnet publish PhonePanel.Windows/PhonePanel.Windows.csproj -c Release -r win-x64 --self-contained true -o publish
+
+      - name: Upload Windows Companion
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhonePanel-Windows-Companion
+          path: publish/
+          if-no-files-found: error
