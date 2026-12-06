@@ -1,0 +1,32 @@
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+captures/
+
+# Android build outputs
+*.apk
+*.aab
+
+# Windows / Visual Studio / .NET
+.vs/
+**/bin/
+**/obj/
+*.user
+*.suo
+*.cache
+
+# Temporary files
+*.log
+*.tmp
+*.temp
+Thumbs.db
+.DS_Store
+
+# Local configuration and secrets
+.env
+.env.*
+secrets.json
+appsettings.Local.json
